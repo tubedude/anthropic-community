@@ -10,6 +10,10 @@ on:
     branches: [ "main" ]
   pull_request:
     branches: [ "main" ]
+  schedule:
+    # Weekly dependency audit — Mondays 06:00 UTC — so new advisories are
+    # caught even when nothing has been pushed.
+    - cron: '0 6 * * 1'
 
 permissions:
   contents: read
@@ -37,3 +41,20 @@ jobs:
       run: mix deps.get
     - name: Run tests
       run: mix test
+
+  audit:
+
+    name: Dependency audit
+    runs-on: ubuntu-22.04
+
+    steps:
+    - uses: actions/checkout@v3
+    - name: Set up Elixir
+      uses: erlef/setup-beam@61e01a43a562a89bfc54c7f9a378ff67b03e4a21 # v1.16.0
+      with:
+        elixir-version: '1.15.2'
+        otp-version: '26.0'
+    - name: Install dependencies
+      run: mix deps.get
+    - name: Audit for retired and security-advisory packages
+      run: mix hex.audit

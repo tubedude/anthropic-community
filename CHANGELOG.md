@@ -1,3 +1,17 @@
+## 0.5.1 - 2026-08-01
+
+### Security
+- Bumped `finch` from `~> 0.18` to `~> 0.23`, pulling in patched transitive dependencies that resolve several CVEs in the HTTP stack:
+  - `mint` 1.5.2 → 1.9.3 — fixes CVE-2026-58229 (HIGH, unbounded HTTP/1 response-header/chunked-trailer accumulation → memory-exhaustion DoS), CVE-2026-56810, CVE-2026-49753, CVE-2026-59249, and CVE-2026-59246.
+  - `hpax` 0.1.2 → 1.0.4 — fixes CVE-2026-58226 (HIGH, unauthenticated DoS via unbounded HPACK integer decoding).
+- Added a scheduled (weekly) `mix hex.audit` CI job so newly-published advisories against dependencies are caught over time, not only on push.
+
+### Added
+- A `user-agent: anthropic-community-elixir/<version>` header is now sent with every request (`HTTPTransport.base_headers/1`, the single place shared by every resource, streaming included; supersedes [#1](https://github.com/tubedude/anthropic-community/pull/1)). This was documented under 0.5.0 but the code landed after the 0.5.0 tag, so it actually ships here.
+
+### Changed
+- Refreshed remaining dependencies to their latest compatible releases (`jason` 1.4.5, `mime` 2.0.7, `telemetry` 1.4.2, `nimble_options` 1.1.1, `mox` 1.2.0, `ex_doc` 0.40.3).
+
 ## 0.5.0 - 2026-07-10
 
 Complete rewrite into an official-SDK-style client. Breaking change across the entire public API — no compatibility shims.
@@ -34,7 +48,6 @@ Complete rewrite into an official-SDK-style client. Breaking change across the e
 - Server tools (web search, web fetch, code execution, bash, text editor, memory) — executed by Anthropic server-side, no client `execute/1` needed: `Anthropic.Tools.{WebSearch, WebFetch, CodeExecution, Bash, TextEditor, Memory}` build each tool's versioned wire shape (`version:` defaults to latest, overridable). Results decode into `Anthropic.Messages.Content.{ServerToolUse, WebSearchToolResult, WebFetchToolResult, CodeExecutionToolResult, BashCodeExecutionToolResult, TextEditorCodeExecutionToolResult}` — `ServerToolUse` is distinct from `ToolUse` so `Anthropic.ToolRunner` never tries to dispatch a server-tool invocation to a client-side tool. Computer use and the MCP connector are beta-only and not yet supported.
 - `Anthropic.Files` resource (beta — automatically sends the required `anthropic-beta: files-api-2025-04-14` header): `create/3` (local path), `create_from_binary/4`, `list/2`, `list_all/2`, `retrieve/2`, `download/2`, `delete/2`. Backed by new `multipart/form-data` support in `Anthropic.HTTPTransport` (`post_multipart/4`, `get_binary/3`, `Anthropic.HTTPTransport.Multipart` encoder) and `get/3`/`delete/3` overloads accepting per-request extra headers.
 - Added `nimble_options` and `mime` as dependencies — `nimble_options` validates `CacheControl`/`Thinking`/`OutputConfig`/server-tool option shapes with clear error messages; `mime` guesses a file's content-type from its extension in `Files.create/3`.
-- A `user-agent: anthropic-community-elixir/<version>` header is now sent with every request (superseding [#1](https://github.com/tubedude/anthropic-community/pull/1), which targeted the now-deleted pipeline-era `HTTPClient.Utils`; this version lives in `HTTPTransport.base_headers/1`, the single place already shared by every resource, streaming included).
 
 ### Removed
 - `Anthropic` pipeline API (`new/1`, `add_user_message/2`, `request_next_message/1`, `process_invocations/1`, etc).

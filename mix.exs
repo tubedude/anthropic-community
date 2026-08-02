@@ -2,7 +2,7 @@ defmodule Anthropic.MixProject do
   use Mix.Project
 
   @name "anthropic_community"
-  @version "0.5.0"
+  @version "0.5.1"
   @repo_url "https://github.com/tubedude/anthropic-community"
 
   def project do
@@ -32,7 +32,7 @@ defmodule Anthropic.MixProject do
   # Run "mix help deps" to learn about dependencies.
   defp deps do
     [
-      {:finch, "~> 0.18"},
+      {:finch, "~> 0.23"},
       {:jason, "~> 1.4"},
       {:ex_image_info, "~> 0.2.4"},
       {:telemetry, "~> 1.2"},
