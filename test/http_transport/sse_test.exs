@@ -93,5 +93,11 @@ defmodule Anthropic.HTTPTransport.SSETest do
       assert data == "{\"text\":\"café\"}"
       assert String.valid?(data)
     end
+
+    test "joins multiple data: lines in a single frame with newlines, per the SSE spec" do
+      chunk = "data: line1\ndata: line2\n\n"
+
+      assert {[{nil, "line1\nline2"}], _} = SSE.feed(SSE.new(), chunk)
+    end
   end
 end

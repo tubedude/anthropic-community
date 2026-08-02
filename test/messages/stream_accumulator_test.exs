@@ -228,5 +228,46 @@ defmodule Anthropic.Messages.StreamAccumulatorTest do
       assert message.stop_reason == "refusal"
       assert message.stop_details == details
     end
+
+    test "reassembles a complex tool input from many one-character input_json_delta fragments" do
+      # Exercises fragment boundaries landing mid-escape (\\n, \\\"), mid-number, and inside
+      # nested structures — the classic partial-JSON reassembly hazards.
+      input = %{
+        "neg" => -1,
+        "sci" => 1.5e10,
+        "str" => "line\nbreak \"q\" \\ back",
+        "uni" => "café ☃",
+        "nested" => %{"a" => [1, 2, %{"b" => true, "c" => nil}]}
+      }
+
+      fragments = input |> Jason.encode!() |> String.graphemes()
+
+      deltas =
+        Enum.map(fragments, fn f ->
+          %SE.ContentBlockDelta{
+            index: 0,
+            delta: %{"type" => "input_json_delta", "partial_json" => f}
+          }
+        end)
+
+      events =
+        [
+          %SE.MessageStart{message: base_message()},
+          %SE.ContentBlockStart{
+            index: 0,
+            content_block: %Content.ToolUse{id: "toolu_1", name: "t", input: nil}
+          }
+        ] ++
+          deltas ++
+          [
+            %SE.ContentBlockStop{index: 0},
+            %SE.MessageDelta{delta: %{"stop_reason" => "tool_use"}, usage: %{}},
+            %SE.MessageStop{}
+          ]
+
+      assert {:ok, message} = StreamAccumulator.accumulate(events)
+      assert [%Content.ToolUse{input: decoded}] = message.content
+      assert decoded == input
+    end
   end
 end

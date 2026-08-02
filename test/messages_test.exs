@@ -94,6 +94,25 @@ defmodule Anthropic.MessagesTest do
     end
   end
 
+  describe "create/2 connection retry" do
+    test "retries a transport-level connection error, then succeeds", %{client: client} do
+      Anthropic.MockHTTPAdapter
+      |> expect(:request, fn _req, _pool, _opts ->
+        {:error, %Mint.TransportError{reason: :timeout}}
+      end)
+      |> expect(:request, fn _req, _pool, _opts ->
+        {:ok, %Finch.Response{status: 200, body: success_body(), headers: []}}
+      end)
+
+      assert {:ok, %Anthropic.Messages.Message{}} =
+               Messages.create(client,
+                 model: "claude-opus-4-8",
+                 max_tokens: 100,
+                 messages: [%{role: "user", content: "Hi"}]
+               )
+    end
+  end
+
   describe "create/2 validation" do
     test "returns a validation error without making a request when max_tokens is missing", %{
       client: client

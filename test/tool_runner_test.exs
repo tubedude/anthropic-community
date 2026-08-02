@@ -83,6 +83,76 @@ defmodule Anthropic.ToolRunnerTest do
     end
   end
 
+  describe "run/4 refusal" do
+    test "halts on a refusal without executing tools, capturing stop_details", %{client: client} do
+      refusal_body = %{
+        "id" => "msg_r",
+        "type" => "message",
+        "role" => "assistant",
+        "content" => [%{"type" => "text", "text" => ""}],
+        "model" => "claude-opus-4-8",
+        "stop_reason" => "refusal",
+        "stop_details" => %{"type" => "refusal", "category" => "cyber"},
+        "usage" => %{"input_tokens" => 5, "output_tokens" => 0}
+      }
+
+      # Exactly one request: a refusal must terminate the loop with no follow-up call. Mox's
+      # verify_on_exit! fails the test if the runner makes a second (unexpected) request.
+      Anthropic.MockHTTPAdapter
+      |> expect(:request, 1, fn _req, _pool, _opts -> {:ok, response(200, refusal_body)} end)
+
+      assert {:ok, message, history} =
+               ToolRunner.run(
+                 client,
+                 [
+                   model: "claude-opus-4-8",
+                   max_tokens: 100,
+                   messages: [%{role: "user", content: "..."}]
+                 ],
+                 [MockTool]
+               )
+
+      assert message.stop_reason == "refusal"
+      assert message.stop_details == %{"type" => "refusal", "category" => "cyber"}
+      # Original user turn + the assistant refusal; no user tool_result turn was appended.
+      assert length(history) == 2
+    end
+  end
+
+  describe "run/4 parallel tool ordering" do
+    test "returns tool_results in the same order as the tool_use blocks", %{client: client} do
+      Anthropic.MockHTTPAdapter
+      |> expect(:request, fn _req, _pool, _opts ->
+        {:ok,
+         response(
+           200,
+           tool_use_body([
+             {"toolu_1", "mock_tool", %{"param1" => "a", "param2" => 1}},
+             {"toolu_2", "mock_tool", %{"param1" => "b", "param2" => 2}}
+           ])
+         )}
+      end)
+      |> expect(:request, fn _req, _pool, _opts ->
+        {:ok, response(200, final_text_body("done"))}
+      end)
+
+      {:ok, _message, history} =
+        ToolRunner.run(
+          client,
+          [
+            model: "claude-opus-4-8",
+            max_tokens: 100,
+            messages: [%{role: "user", content: "..."}]
+          ],
+          [MockTool]
+        )
+
+      assert %{role: "user", content: [r1, r2]} = Enum.at(history, 2)
+      assert r1.tool_use_id == "toolu_1"
+      assert r2.tool_use_id == "toolu_2"
+    end
+  end
+
   describe "run/4 with a single tool call" do
     test "executes the tool and returns the final text response", %{client: client} do
       Anthropic.MockHTTPAdapter
