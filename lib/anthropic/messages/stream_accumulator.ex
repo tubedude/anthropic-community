@@ -44,6 +44,8 @@ defmodule Anthropic.Messages.StreamAccumulator do
 
   defp fold(%SE.MessageStop{}, acc), do: {:cont, acc}
   defp fold(%SE.Ping{}, acc), do: {:cont, acc}
+  # Unrecognized-but-well-formed events carry no content to fold — skip them (forward-compat).
+  defp fold(%SE.Unknown{}, acc), do: {:cont, acc}
   defp fold(%SE.Error{error: error}, _acc), do: {:halt, {:error, error}}
 
   defp apply_delta(%{block: %Content.Text{text: text} = block} = entry, %{

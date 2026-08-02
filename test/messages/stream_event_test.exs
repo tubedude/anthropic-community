@@ -113,9 +113,16 @@ defmodule Anthropic.Messages.StreamEventTest do
       assert %SE.Error{error: %Anthropic.Error{type: :decode_error}} = SE.decode(nil, "not json{")
     end
 
-    test "an unrecognized but valid JSON event decodes to a decode_error" do
+    test "a well-formed event with an unmodeled type decodes to a forward-compatible Unknown" do
+      data = Jason.encode!(%{"type" => "tool_change", "some_field" => 1})
+
+      assert %SE.Unknown{type: "tool_change", data: %{"type" => "tool_change", "some_field" => 1}} =
+               SE.decode("tool_change", data)
+    end
+
+    test "a valid JSON object without a type field decodes to a terminal decode_error" do
       assert %SE.Error{error: %Anthropic.Error{type: :decode_error}} =
-               SE.decode("mystery", Jason.encode!(%{"type" => "some_future_event"}))
+               SE.decode(nil, Jason.encode!(%{"no_type" => true}))
     end
   end
 end

@@ -163,5 +163,21 @@ defmodule Anthropic.Messages.StreamAccumulatorTest do
       assert {:ok, message} = StreamAccumulator.accumulate(events)
       assert [%Content.ToolUse{input: %{}}] = message.content
     end
+
+    test "ignores forward-compatible Unknown events without tainting the result" do
+      events = [
+        %SE.MessageStart{message: base_message()},
+        %SE.Unknown{type: "tool_change", data: %{"type" => "tool_change"}},
+        %SE.ContentBlockStart{index: 0, content_block: %Content.Text{text: ""}},
+        %SE.ContentBlockDelta{index: 0, delta: %{"type" => "text_delta", "text" => "hi"}},
+        %SE.ContentBlockStop{index: 0},
+        %SE.MessageDelta{delta: %{"stop_reason" => "end_turn"}, usage: %{}},
+        %SE.MessageStop{}
+      ]
+
+      assert {:ok, message} = StreamAccumulator.accumulate(events)
+      assert [%Content.Text{text: "hi"}] = message.content
+      assert message.stop_reason == "end_turn"
+    end
   end
 end

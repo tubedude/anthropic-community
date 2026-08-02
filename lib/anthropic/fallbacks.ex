@@ -1,0 +1,46 @@
+defmodule Anthropic.Fallbacks do
+  @moduledoc """
+  Builds the `fallbacks` request param for [server-side refusal
+  fallbacks](https://platform.claude.com/docs/en/about-claude/models/introducing-claude-fable-5)
+  (Claude Fable 5). On a policy decline the API re-runs the same request on a fallback model
+  within the same call, rather than simply stopping. Requires the
+  `server-side-fallback-2026-06-01` beta header — pass it via `:betas` at the call site.
+
+  Each switch point is reported as an `Anthropic.Messages.Content.Fallback` block in the
+  response `content`; the served-by signal is a `fallback_message` entry in
+  `usage["iterations"]`. A final `stop_reason` of `"refusal"` means the whole chain refused.
+
+  ## Examples
+
+      Anthropic.Messages.create(client,
+        model: "claude-fable-5",
+        max_tokens: 16_000,
+        betas: ["server-side-fallback-2026-06-01"],
+        fallbacks: Anthropic.Fallbacks.build(["claude-opus-4-8"]),
+        messages: [%{role: "user", content: "..."}]
+      )
+
+      # Per-entry max_tokens override
+      Anthropic.Fallbacks.build([[model: "claude-opus-4-8", max_tokens: 4096]])
+  """
+
+  @doc """
+  Builds a `fallbacks` list. Each entry is either a bare model-id string or a keyword
+  list / map carrying `:model` (required) and an optional `:max_tokens` override for that
+  attempt.
+  """
+  @spec build(list(String.t() | keyword() | map())) :: list(map())
+  def build(entries) when is_list(entries), do: Enum.map(entries, &entry/1)
+
+  defp entry(model) when is_binary(model), do: %{model: model}
+
+  defp entry(opts) when is_list(opts) do
+    %{model: Keyword.fetch!(opts, :model)}
+    |> maybe_put(:max_tokens, opts[:max_tokens])
+  end
+
+  defp entry(%{} = map), do: map
+
+  defp maybe_put(map, _key, nil), do: map
+  defp maybe_put(map, key, value), do: Map.put(map, key, value)
+end

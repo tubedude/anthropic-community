@@ -1,3 +1,15 @@
+## Unreleased
+
+### Added
+- Per-request `:betas` option on `Anthropic.Messages.create/2`, `stream/2`, and `count_tokens/2` — a list of beta-flag strings sent as a single comma-joined `anthropic-beta` header, unlocking beta Messages features without touching `Client.default_headers`.
+- `Anthropic.OutputConfig.new/1` plus a `:task_budget` option on it and `json_schema/2` — builds token task budgets (beta `task-budgets-2026-03-13`; enforces the 20,000-token minimum).
+- `Anthropic.ContextManagement` — builders for server-side compaction (`compact/0`, beta `compact-2026-01-12`) and context editing (`clear_tool_uses/1`, `clear_thinking/0`, beta `context-management-2025-06-27`).
+- `Anthropic.Fallbacks` builder and the `Anthropic.Messages.Content.Fallback` response block for server-side refusal fallbacks (beta `server-side-fallback-2026-06-01`).
+- Optional `strict/0` and `cache_control/0` callbacks on the `Anthropic.Tools` behaviour — typed tool modules can now emit `strict: true` (guaranteed-schema tool use) and a `cache_control` breakpoint, not just raw wire maps.
+
+### Changed
+- `Anthropic.Messages.StreamEvent.decode/2` now surfaces a well-formed SSE frame whose top-level `type` isn't modeled yet as `%Anthropic.Messages.StreamEvent.Unknown{}` (ignored by `StreamAccumulator`) instead of a terminal decode error — a future event type such as `tool_change` no longer taints an otherwise-valid stream.
+
 ## 0.5.1 - 2026-08-01
 
 ### Security

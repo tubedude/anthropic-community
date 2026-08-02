@@ -56,6 +56,42 @@ defmodule Anthropic.MessagesTest do
                  messages: [%{role: "user", content: "Hi"}]
                )
     end
+
+    test "joins :betas into a single anthropic-beta header and keeps it out of the body", %{
+      client: client
+    } do
+      Anthropic.MockHTTPAdapter
+      |> expect(:request, fn req, _pool, _opts ->
+        assert {"anthropic-beta", "task-budgets-2026-03-13,compact-2026-01-12"} =
+                 List.keyfind(req.headers, "anthropic-beta", 0)
+
+        refute Jason.decode!(req.body) |> Map.has_key?("betas")
+        {:ok, %Finch.Response{status: 200, body: success_body(), headers: []}}
+      end)
+
+      assert {:ok, %Anthropic.Messages.Message{}} =
+               Messages.create(client,
+                 model: "claude-opus-4-8",
+                 max_tokens: 100,
+                 betas: ["task-budgets-2026-03-13", "compact-2026-01-12"],
+                 messages: [%{role: "user", content: "Hi"}]
+               )
+    end
+
+    test "sends no anthropic-beta header when :betas is omitted", %{client: client} do
+      Anthropic.MockHTTPAdapter
+      |> expect(:request, fn req, _pool, _opts ->
+        assert List.keyfind(req.headers, "anthropic-beta", 0) == nil
+        {:ok, %Finch.Response{status: 200, body: success_body(), headers: []}}
+      end)
+
+      assert {:ok, %Anthropic.Messages.Message{}} =
+               Messages.create(client,
+                 model: "claude-opus-4-8",
+                 max_tokens: 100,
+                 messages: [%{role: "user", content: "Hi"}]
+               )
+    end
   end
 
   describe "create/2 validation" do

@@ -12,8 +12,16 @@ defmodule Anthropic.HTTPTransport do
 
   @spec post(Client.t(), path :: String.t(), params :: map()) ::
           {:ok, map()} | {:error, Error.t()}
-  def post(%Client{} = client, path, params) do
-    headers = [{"content-type", "application/json"}]
+  def post(%Client{} = client, path, params), do: post(client, path, params, [])
+
+  @doc """
+  Like `post/3`, but accepts extra request-specific headers (e.g. the `anthropic-beta`
+  header a beta Messages feature requires) without touching `Client.default_headers`.
+  """
+  @spec post(Client.t(), path :: String.t(), params :: map(), list({String.t(), String.t()})) ::
+          {:ok, map()} | {:error, Error.t()}
+  def post(%Client{} = client, path, params, extra_headers) do
+    headers = [{"content-type", "application/json"} | extra_headers]
 
     with {:ok, raw_body} <-
            send_raw(client, :post, client.base_url <> path, Jason.encode!(params), headers, 0) do
@@ -162,8 +170,8 @@ defmodule Anthropic.HTTPTransport do
   end
 
   @doc false
-  def build_request(%Client{} = client, method, url, body \\ nil) do
-    headers = base_headers(client) ++ [{"content-type", "application/json"}]
+  def build_request(%Client{} = client, method, url, body \\ nil, extra_headers \\ []) do
+    headers = base_headers(client) ++ [{"content-type", "application/json"}] ++ extra_headers
     Finch.build(method, url, headers, body)
   end
 
@@ -192,16 +200,27 @@ defmodule Anthropic.HTTPTransport do
   silently retrying (which would require replaying partial content).
   """
   @spec stream(Client.t(), path :: String.t(), params :: map()) :: Enumerable.t()
-  def stream(%Client{} = client, path, params) do
+  def stream(%Client{} = client, path, params), do: stream(client, path, params, [])
+
+  @doc "Like `stream/3`, but accepts extra request-specific headers (e.g. `anthropic-beta`)."
+  @spec stream(
+          Client.t(),
+          path :: String.t(),
+          params :: map(),
+          list({String.t(), String.t()})
+        ) :: Enumerable.t()
+  def stream(%Client{} = client, path, params, extra_headers) do
     Stream.resource(
-      fn -> start_stream(client, client.base_url <> path, Jason.encode!(params), 0) end,
+      fn ->
+        start_stream(client, client.base_url <> path, Jason.encode!(params), extra_headers, 0)
+      end,
       &next_events/1,
       &close_stream/1
     )
   end
 
-  defp start_stream(client, url, body, attempt) do
-    req = build_request(client, :post, url, body)
+  defp start_stream(client, url, body, extra_headers, attempt) do
+    req = build_request(client, :post, url, body, extra_headers)
     parent = self()
     ref = make_ref()
 
@@ -235,6 +254,7 @@ defmodule Anthropic.HTTPTransport do
       client: client,
       url: url,
       body: body,
+      extra_headers: extra_headers,
       attempt: attempt,
       connected: false
     }
@@ -325,7 +345,9 @@ defmodule Anthropic.HTTPTransport do
       # otherwise each retry orphans the previous attempt's task/monitor.
       close_stream(state)
       Process.sleep(Retry.delay_ms(state.attempt, headers))
-      {[], start_stream(state.client, state.url, state.body, state.attempt + 1)}
+
+      {[],
+       start_stream(state.client, state.url, state.body, state.extra_headers, state.attempt + 1)}
     else
       {[%Anthropic.Messages.StreamEvent.Error{error: error}], Map.put(state, :halted, true)}
     end

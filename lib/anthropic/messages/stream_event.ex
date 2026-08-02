@@ -16,6 +16,7 @@ defmodule Anthropic.Messages.StreamEvent do
           | SE.MessageDelta.t()
           | SE.MessageStop.t()
           | SE.Ping.t()
+          | SE.Unknown.t()
           | SE.Error.t()
 
   @doc "Decodes one raw SSE frame's `data` field into a typed event. `event_name` is accepted for parity with the SSE frame shape but the wire `\"type\"` field inside `data` is authoritative."
@@ -45,6 +46,12 @@ defmodule Anthropic.Messages.StreamEvent do
 
       {:ok, %{"type" => "error", "error" => error}} ->
         %SE.Error{error: Anthropic.Error.from_wire_error(error)}
+
+      # A well-formed frame with a `type` this library doesn't model yet (e.g. a future
+      # `tool_change` event) is forward-compatible, not an error: surface it as Unknown so the
+      # stream keeps flowing instead of terminating with a decode error.
+      {:ok, %{"type" => type} = other} when is_binary(type) ->
+        %SE.Unknown{type: type, data: other}
 
       {:ok, other} ->
         %SE.Error{

@@ -40,6 +40,22 @@ defmodule Anthropic.Tools do
   @callback input_schema() :: map()
   @callback execute(input :: map()) :: {:ok, String.t() | map()} | {:error, String.t()}
 
+  @doc """
+  Optional. Return `true` to send `strict: true` on the tool definition, which guarantees
+  `tool_use.input` validates exactly against `input_schema/0` (the schema must set
+  `additionalProperties: false` and list every field in `required`). No beta header needed.
+  """
+  @callback strict() :: boolean()
+
+  @doc """
+  Optional. Return a `cache_control` map (see `Anthropic.CacheControl`) to mark this tool
+  definition as a prompt-cache breakpoint. Since tools render at the front of the prefix,
+  a breakpoint here caches the whole tool list.
+  """
+  @callback cache_control() :: map()
+
+  @optional_callbacks strict: 0, cache_control: 0
+
   defmacro __using__(_opts) do
     quote do
       @behaviour Anthropic.Tools
@@ -54,7 +70,22 @@ defmodule Anthropic.Tools do
       description: tool_module.description(),
       input_schema: tool_module.input_schema()
     }
+    |> maybe_put_callback(tool_module, :strict)
+    |> maybe_put_callback(tool_module, :cache_control)
   end
 
   def to_param(%{} = raw_tool_map), do: raw_tool_map
+
+  # Include an optional-callback value only when the tool module actually implements it —
+  # `strict`/`cache_control` are opt-in, so a tool that doesn't define them stays a bare
+  # name/description/input_schema entry.
+  defp maybe_put_callback(param, tool_module, callback) do
+    Code.ensure_loaded(tool_module)
+
+    if function_exported?(tool_module, callback, 0) do
+      Map.put(param, callback, apply(tool_module, callback, []))
+    else
+      param
+    end
+  end
 end
