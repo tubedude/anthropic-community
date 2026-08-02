@@ -2,7 +2,7 @@ defmodule Anthropic.MixProject do
   use Mix.Project
 
   @name "anthropic_community"
-  @version "0.5.1"
+  @version "0.6.0"
   @repo_url "https://github.com/tubedude/anthropic-community"
 
   def project do
