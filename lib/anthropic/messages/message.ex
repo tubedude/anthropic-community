@@ -14,6 +14,7 @@ defmodule Anthropic.Messages.Message do
     :model,
     :stop_reason,
     :stop_sequence,
+    :stop_details,
     content: [],
     usage: %{}
   ]
@@ -26,6 +27,7 @@ defmodule Anthropic.Messages.Message do
           model: String.t() | nil,
           stop_reason: String.t() | nil,
           stop_sequence: String.t() | nil,
+          stop_details: map() | nil,
           usage: map()
         }
 
@@ -39,6 +41,7 @@ defmodule Anthropic.Messages.Message do
       model: body["model"],
       stop_reason: body["stop_reason"],
       stop_sequence: body["stop_sequence"],
+      stop_details: body["stop_details"],
       usage: body["usage"] || %{}
     }
   end

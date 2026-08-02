@@ -32,6 +32,19 @@ defmodule Anthropic.Messages.MessageTest do
     test "defaults content to [] and usage to %{} when absent" do
       assert %Message{content: [], usage: %{}} = Message.from_json(%{"id" => "msg_1"})
     end
+
+    test "captures stop_details on a refusal response" do
+      body = %{
+        "id" => "msg_1",
+        "stop_reason" => "refusal",
+        "stop_details" => %{"type" => "refusal", "category" => "cyber", "explanation" => "no"}
+      }
+
+      assert %Message{
+               stop_reason: "refusal",
+               stop_details: %{"type" => "refusal", "category" => "cyber"}
+             } = Message.from_json(body)
+    end
   end
 
   describe "to_param/1" do

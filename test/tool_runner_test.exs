@@ -41,6 +41,48 @@ defmodule Anthropic.ToolRunnerTest do
     }
   end
 
+  defmodule RaisingTool do
+    use Anthropic.Tools
+
+    @impl true
+    def name, do: "raising_tool"
+    @impl true
+    def description, do: "Always raises."
+    @impl true
+    def input_schema, do: %{"type" => "object", "properties" => %{}}
+    @impl true
+    def execute(_input), do: raise("kaboom")
+  end
+
+  describe "run/4 tool crash safety" do
+    test "a tool that raises becomes an is_error result and the loop continues", %{
+      client: client
+    } do
+      Anthropic.MockHTTPAdapter
+      |> expect(:request, fn _req, _pool, _opts ->
+        {:ok, response(200, tool_use_body([{"toolu_1", "raising_tool", %{}}]))}
+      end)
+      |> expect(:request, fn _req, _pool, _opts ->
+        {:ok, response(200, final_text_body("Recovered."))}
+      end)
+
+      assert {:ok, %Anthropic.Messages.Message{stop_reason: "end_turn"}, history} =
+               ToolRunner.run(
+                 client,
+                 [
+                   model: "claude-opus-4-8",
+                   max_tokens: 100,
+                   messages: [%{role: "user", content: "Use the tool"}]
+                 ],
+                 [RaisingTool]
+               )
+
+      assert %{role: "user", content: [result]} = Enum.at(history, 2)
+      assert result.is_error == true
+      assert result.content =~ "kaboom"
+    end
+  end
+
   describe "run/4 with a single tool call" do
     test "executes the tool and returns the final text response", %{client: client} do
       Anthropic.MockHTTPAdapter

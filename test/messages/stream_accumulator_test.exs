@@ -179,5 +179,54 @@ defmodule Anthropic.Messages.StreamAccumulatorTest do
       assert [%Content.Text{text: "hi"}] = message.content
       assert message.stop_reason == "end_turn"
     end
+
+    test "accumulates citations_delta events onto the owning text block" do
+      citation = %{
+        "type" => "char_location",
+        "cited_text" => "quoted",
+        "document_index" => 0,
+        "start_char_index" => 0,
+        "end_char_index" => 6
+      }
+
+      events = [
+        %SE.MessageStart{message: base_message()},
+        %SE.ContentBlockStart{index: 0, content_block: %Content.Text{text: "", citations: nil}},
+        %SE.ContentBlockDelta{index: 0, delta: %{"type" => "text_delta", "text" => "quoted"}},
+        %SE.ContentBlockDelta{
+          index: 0,
+          delta: %{"type" => "citations_delta", "citation" => citation}
+        },
+        %SE.ContentBlockStop{index: 0},
+        %SE.MessageDelta{delta: %{"stop_reason" => "end_turn"}, usage: %{}},
+        %SE.MessageStop{}
+      ]
+
+      assert {:ok, message} = StreamAccumulator.accumulate(events)
+
+      assert [
+               %Content.Text{
+                 text: "quoted",
+                 citations: [%Content.Citation.CharLocation{cited_text: "quoted"}]
+               }
+             ] = message.content
+    end
+
+    test "carries stop_details from message_delta into the final message" do
+      details = %{"type" => "refusal", "category" => "cyber"}
+
+      events = [
+        %SE.MessageStart{message: base_message()},
+        %SE.MessageDelta{
+          delta: %{"stop_reason" => "refusal", "stop_details" => details},
+          usage: %{}
+        },
+        %SE.MessageStop{}
+      ]
+
+      assert {:ok, message} = StreamAccumulator.accumulate(events)
+      assert message.stop_reason == "refusal"
+      assert message.stop_details == details
+    end
   end
 end

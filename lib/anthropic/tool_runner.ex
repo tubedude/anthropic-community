@@ -75,28 +75,42 @@ defmodule Anthropic.ToolRunner do
   defp execute_one(%ToolUse{id: id, name: name, input: input}, tool_map) do
     case Map.fetch(tool_map, name) do
       :error ->
-        Content.to_json(%Content.ToolResult{
-          tool_use_id: id,
-          content: "Error: tool #{inspect(name)} is not registered",
-          is_error: true
-        })
+        error_result(id, "Error: tool #{inspect(name)} is not registered")
 
       {:ok, tool_module} ->
-        case tool_module.execute(input) do
-          {:ok, result} ->
-            Content.to_json(%Content.ToolResult{
-              tool_use_id: id,
-              content: to_string_content(result)
-            })
-
-          {:error, reason} ->
-            Content.to_json(%Content.ToolResult{
-              tool_use_id: id,
-              content: to_string_content(reason),
-              is_error: true
-            })
-        end
+        run_tool(tool_module, id, input)
     end
+  end
+
+  # A tool's `execute/1` runs arbitrary caller code — a raise, throw, or exit (or a return
+  # value that isn't the documented `{:ok, _}`/`{:error, _}`) must become an `is_error`
+  # tool_result Claude can see and adapt to, never a crash that takes down the whole loop.
+  defp run_tool(tool_module, id, input) do
+    case tool_module.execute(input) do
+      {:ok, result} -> ok_result(id, result)
+      {:error, reason} -> error_result(id, to_string_content(reason))
+      other -> error_result(id, "tool returned an unexpected value: #{inspect(other)}")
+    end
+  rescue
+    exception ->
+      error_result(
+        id,
+        "tool raised #{inspect(exception.__struct__)}: #{Exception.message(exception)}"
+      )
+  catch
+    kind, value -> error_result(id, "tool #{kind}: #{inspect(value)}")
+  end
+
+  defp ok_result(id, result) do
+    Content.to_json(%Content.ToolResult{tool_use_id: id, content: to_string_content(result)})
+  end
+
+  defp error_result(id, message) do
+    Content.to_json(%Content.ToolResult{
+      tool_use_id: id,
+      content: to_string_content(message),
+      is_error: true
+    })
   end
 
   defp to_string_content(result) when is_binary(result), do: result

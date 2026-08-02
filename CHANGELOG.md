@@ -6,9 +6,14 @@
 - `Anthropic.ContextManagement` — builders for server-side compaction (`compact/0`, beta `compact-2026-01-12`) and context editing (`clear_tool_uses/1`, `clear_thinking/0`, beta `context-management-2025-06-27`).
 - `Anthropic.Fallbacks` builder and the `Anthropic.Messages.Content.Fallback` response block for server-side refusal fallbacks (beta `server-side-fallback-2026-06-01`).
 - Optional `strict/0` and `cache_control/0` callbacks on the `Anthropic.Tools` behaviour — typed tool modules can now emit `strict: true` (guaranteed-schema tool use) and a `cache_control` breakpoint, not just raw wire maps.
+- `Anthropic.Messages.Message` now carries `:stop_details` — the structured refusal metadata (`category`/`explanation`) the API returns alongside `stop_reason: "refusal"`, captured both from a non-streaming response and folded from `message_delta` while streaming.
 
 ### Changed
 - `Anthropic.Messages.StreamEvent.decode/2` now surfaces a well-formed SSE frame whose top-level `type` isn't modeled yet as `%Anthropic.Messages.StreamEvent.Unknown{}` (ignored by `StreamAccumulator`) instead of a terminal decode error — a future event type such as `tool_change` no longer taints an otherwise-valid stream.
+
+### Fixed
+- `Anthropic.Messages.StreamAccumulator` now accumulates `citations_delta` events onto the owning `Text` block — a streamed cited response previously dropped its citations (the non-streaming path already decoded them).
+- `Anthropic.ToolRunner` now turns a tool's `execute/1` that raises, throws, exits, or returns an unexpected value into an `is_error` tool_result Claude can see and adapt to, instead of crashing the agentic loop — matching the documented contract.
 
 ## 0.5.1 - 2026-08-01
 

@@ -6,6 +6,7 @@ defmodule Anthropic.Messages.StreamAccumulator do
   """
 
   alias Anthropic.Messages.{Message, Content}
+  alias Anthropic.Messages.Content.Citation
   alias Anthropic.Messages.StreamEvent, as: SE
 
   @spec accumulate(Enumerable.t()) :: {:ok, Message.t()} | {:error, Anthropic.Error.t()}
@@ -36,6 +37,7 @@ defmodule Anthropic.Messages.StreamAccumulator do
       msg
       | stop_reason: delta["stop_reason"] || msg.stop_reason,
         stop_sequence: delta["stop_sequence"] || msg.stop_sequence,
+        stop_details: delta["stop_details"] || msg.stop_details,
         usage: Map.merge(msg.usage || %{}, usage || %{})
     }
 
@@ -75,6 +77,17 @@ defmodule Anthropic.Messages.StreamAccumulator do
          "signature" => signature
        }) do
     %{entry | block: %{block | signature: signature}}
+  end
+
+  # `citations_delta` appends one citation to the owning text block's `citations` list — the
+  # streaming equivalent of the `citations` array `Content.from_json/1` decodes for a
+  # non-streaming response. Decode it into the same typed citation struct so the streamed and
+  # non-streamed Text blocks are identical.
+  defp apply_delta(%{block: %Content.Text{citations: citations} = block} = entry, %{
+         "type" => "citations_delta",
+         "citation" => citation
+       }) do
+    %{entry | block: %{block | citations: (citations || []) ++ [Citation.from_json(citation)]}}
   end
 
   defp apply_delta(entry, _delta), do: entry
