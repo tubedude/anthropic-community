@@ -73,24 +73,20 @@ defmodule Anthropic.ToolRunner do
   end
 
   defp execute_one(%ToolUse{id: id, name: name, input: input}, tool_map) do
-    case Map.fetch(tool_map, name) do
-      :error ->
-        error_result(id, "Error: tool #{inspect(name)} is not registered")
+    dispatch(Map.get(tool_map, name), id, name, input)
+  end
 
-      {:ok, tool_module} ->
-        run_tool(tool_module, id, input)
-    end
+  defp dispatch(nil, id, name, _input) do
+    error_result(id, "Error: tool #{inspect(name)} is not registered")
   end
 
   # A tool's `execute/1` runs arbitrary caller code — a raise, throw, or exit (or a return
   # value that isn't the documented `{:ok, _}`/`{:error, _}`) must become an `is_error`
   # tool_result Claude can see and adapt to, never a crash that takes down the whole loop.
-  defp run_tool(tool_module, id, input) do
-    case tool_module.execute(input) do
-      {:ok, result} -> ok_result(id, result)
-      {:error, reason} -> error_result(id, to_string_content(reason))
-      other -> error_result(id, "tool returned an unexpected value: #{inspect(other)}")
-    end
+  defp dispatch(tool_module, id, _name, input) do
+    input
+    |> tool_module.execute()
+    |> to_result(id)
   rescue
     exception ->
       error_result(
@@ -100,6 +96,12 @@ defmodule Anthropic.ToolRunner do
   catch
     kind, value -> error_result(id, "tool #{kind}: #{inspect(value)}")
   end
+
+  defp to_result({:ok, result}, id), do: ok_result(id, result)
+  defp to_result({:error, reason}, id), do: error_result(id, to_string_content(reason))
+
+  defp to_result(other, id),
+    do: error_result(id, "tool returned an unexpected value: #{inspect(other)}")
 
   defp ok_result(id, result) do
     Content.to_json(%Content.ToolResult{tool_use_id: id, content: to_string_content(result)})
