@@ -50,26 +50,39 @@ defmodule Anthropic.ToolRunner do
   end
 
   defp loop(client, opts, messages, tool_map, remaining) do
-    case Messages.create(client, Keyword.put(opts, :messages, messages)) do
-      {:error, _reason} = error ->
-        error
+    client
+    |> Messages.create(Keyword.put(opts, :messages, messages))
+    |> advance(client, opts, messages, tool_map, remaining)
+  end
 
-      {:ok, %Message{} = message} ->
-        if Message.tool_use?(message) do
-          messages = messages ++ [Message.to_param(message)]
+  defp advance({:error, _reason} = error, _client, _opts, _messages, _tool_map, _remaining) do
+    error
+  end
 
-          tool_results =
-            message
-            |> Message.tool_uses()
-            |> Enum.map(&execute_one(&1, tool_map))
+  # `stop_reason: "tool_use"` is the same condition `Message.tool_use?/1` reports; matching it
+  # in the head keeps the turn-continues and turn-ends paths as sibling clauses rather than
+  # branches nested inside the create/2 result.
+  defp advance(
+         {:ok, %Message{stop_reason: "tool_use"} = message},
+         client,
+         opts,
+         messages,
+         tool_map,
+         remaining
+       ) do
+    tool_results =
+      message
+      |> Message.tool_uses()
+      |> Enum.map(&execute_one(&1, tool_map))
 
-          messages = messages ++ [%{role: "user", content: tool_results}]
+    messages =
+      messages ++ [Message.to_param(message), %{role: "user", content: tool_results}]
 
-          loop(client, opts, messages, tool_map, remaining - 1)
-        else
-          {:ok, message, messages ++ [Message.to_param(message)]}
-        end
-    end
+    loop(client, opts, messages, tool_map, remaining - 1)
+  end
+
+  defp advance({:ok, %Message{} = message}, _client, _opts, messages, _tool_map, _remaining) do
+    {:ok, message, messages ++ [Message.to_param(message)]}
   end
 
   defp execute_one(%ToolUse{id: id, name: name, input: input}, tool_map) do
