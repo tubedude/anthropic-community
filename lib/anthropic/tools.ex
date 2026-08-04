@@ -76,16 +76,21 @@ defmodule Anthropic.Tools do
 
   def to_param(%{} = raw_tool_map), do: raw_tool_map
 
-  # Include an optional-callback value only when the tool module actually implements it —
-  # `strict`/`cache_control` are opt-in, so a tool that doesn't define them stays a bare
-  # name/description/input_schema entry.
+  # Include an optional-callback value only when the tool module implements it *and* returns
+  # a value — `strict`/`cache_control` are opt-in, so a tool that doesn't define them (or
+  # that returns nil to decline for this build) stays a bare name/description/input_schema
+  # entry. Dropping nil here matters because tool params are nested inside the `tools` list,
+  # which `Request.build/3`'s top-level nil-rejection never reaches: without this a
+  # conditional `def cache_control, do: nil` would put a literal `"cache_control": null` on
+  # the wire.
   defp maybe_put_callback(param, tool_module, callback) do
     Code.ensure_loaded(tool_module)
 
-    if function_exported?(tool_module, callback, 0) do
-      Map.put(param, callback, apply(tool_module, callback, []))
+    with true <- function_exported?(tool_module, callback, 0),
+         value when not is_nil(value) <- apply(tool_module, callback, []) do
+      Map.put(param, callback, value)
     else
-      param
+      _not_implemented_or_nil -> param
     end
   end
 end

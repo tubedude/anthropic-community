@@ -44,6 +44,27 @@ defmodule Anthropic.ToolsTest do
     def cache_control, do: %{type: "ephemeral"}
   end
 
+  # Implements both optional callbacks but declines caching for this build by returning nil —
+  # the shape a tool takes when the breakpoint is conditional on runtime config.
+  defmodule NilOptOutTool do
+    use Anthropic.Tools
+
+    @impl true
+    def name, do: "conditional_tool"
+    @impl true
+    def description, do: "Opts out of caching."
+    @impl true
+    def input_schema, do: %{"type" => "object", "properties" => %{}}
+    @impl true
+    def execute(_input), do: {:ok, "ok"}
+
+    @impl true
+    def strict, do: false
+
+    @impl true
+    def cache_control, do: nil
+  end
+
   describe "to_param/1" do
     test "a plain tool emits only name/description/input_schema" do
       param = Tools.to_param(PlainTool)
@@ -68,6 +89,17 @@ defmodule Anthropic.ToolsTest do
     test "a raw wire-shape map is passed through unchanged" do
       raw = %{"type" => "web_search_20260209", "name" => "web_search"}
       assert Tools.to_param(raw) == raw
+    end
+
+    # Tool params are nested inside the `tools` list, which Request.build/3's top-level
+    # nil-rejection never reaches — so a conditional callback returning nil must be dropped
+    # here or it reaches the wire as an explicit `"cache_control": null`.
+    test "an optional callback returning nil is omitted rather than serialized as null" do
+      param = Tools.to_param(NilOptOutTool)
+
+      refute Map.has_key?(param, :cache_control)
+      assert param.strict == false
+      refute Jason.encode!(param) =~ "null"
     end
   end
 end

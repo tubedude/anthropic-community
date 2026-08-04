@@ -94,6 +94,30 @@ defmodule Anthropic.MessagesTest do
     end
   end
 
+  describe "count_tokens/2 beta headers" do
+    test "sends :betas as an anthropic-beta header and keeps it out of the body", %{
+      client: client
+    } do
+      Anthropic.MockHTTPAdapter
+      |> expect(:request, fn req, _pool, _opts ->
+        assert {"anthropic-beta", "token-counting-beta"} =
+                 List.keyfind(req.headers, "anthropic-beta", 0)
+
+        refute Jason.decode!(req.body) |> Map.has_key?("betas")
+
+        {:ok,
+         %Finch.Response{status: 200, body: Jason.encode!(%{"input_tokens" => 42}), headers: []}}
+      end)
+
+      assert {:ok, %{input_tokens: 42}} =
+               Messages.count_tokens(client,
+                 model: "claude-opus-4-8",
+                 betas: ["token-counting-beta"],
+                 messages: [%{role: "user", content: "Hi"}]
+               )
+    end
+  end
+
   describe "create/2 connection retry" do
     test "retries a transport-level connection error, then succeeds", %{client: client} do
       Anthropic.MockHTTPAdapter
