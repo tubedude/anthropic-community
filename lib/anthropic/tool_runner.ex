@@ -50,53 +50,103 @@ defmodule Anthropic.ToolRunner do
   end
 
   defp loop(client, opts, messages, tool_map, remaining) do
-    case Messages.create(client, Keyword.put(opts, :messages, messages)) do
-      {:error, _reason} = error ->
-        error
+    client
+    |> Messages.create(Keyword.put(opts, :messages, messages))
+    |> advance(client, opts, messages, tool_map, remaining)
+  end
 
-      {:ok, %Message{} = message} ->
-        if Message.tool_use?(message) do
-          messages = messages ++ [Message.to_param(message)]
+  defp advance({:error, _reason} = error, _client, _opts, _messages, _tool_map, _remaining) do
+    error
+  end
 
-          tool_results =
-            message
-            |> Message.tool_uses()
-            |> Enum.map(&execute_one(&1, tool_map))
+  # `stop_reason: "tool_use"` is the same condition `Message.tool_use?/1` reports; matching it
+  # in the head keeps the turn-continues and turn-ends paths as sibling clauses rather than
+  # branches nested inside the create/2 result.
+  defp advance(
+         {:ok, %Message{stop_reason: "tool_use"} = message},
+         client,
+         opts,
+         messages,
+         tool_map,
+         remaining
+       ) do
+    tool_results =
+      message
+      |> Message.tool_uses()
+      |> Enum.map(&execute_one(&1, tool_map))
 
-          messages = messages ++ [%{role: "user", content: tool_results}]
+    messages =
+      messages ++ [Message.to_param(message), %{role: "user", content: tool_results}]
 
-          loop(client, opts, messages, tool_map, remaining - 1)
-        else
-          {:ok, message, messages ++ [Message.to_param(message)]}
-        end
-    end
+    loop(client, opts, messages, tool_map, remaining - 1)
+  end
+
+  defp advance({:ok, %Message{} = message}, _client, _opts, messages, _tool_map, _remaining) do
+    {:ok, message, messages ++ [Message.to_param(message)]}
   end
 
   defp execute_one(%ToolUse{id: id, name: name, input: input}, tool_map) do
-    case Map.fetch(tool_map, name) do
-      :error ->
-        Content.to_json(%Content.ToolResult{
+    dispatch(Map.get(tool_map, name), id, name, input)
+  end
+
+  # An unregistered tool is a runtime condition, not a code fault — the model named a tool
+  # that doesn't exist, so hand that back as an `is_error` result it can see and correct.
+  defp dispatch(nil, id, name, _input) do
+    error_result(id, "Error: tool #{inspect(name)} is not registered")
+  end
+
+  # `ToolRunner` is the boundary between arbitrary tool code and a long-lived conversation,
+  # so an exception from `execute/1` becomes an `is_error` result the model can adapt to
+  # rather than discarding the whole run. Idiomatic tools raise on ordinary conditions
+  # (`File.read!/1`, `Jason.decode!/1`, an HTTP client's bang call), so this is not
+  # bug-swallowing — but a `[:anthropic, :tool_runner, :tool_error]` telemetry event fires
+  # so genuine bugs stay observable instead of silently looping to `max_iterations`.
+  #
+  # `else` keeps the rescue scoped to `execute/1` alone: a tool returning something other
+  # than the `{:ok, _}`/`{:error, _}` its behaviour declares still fails loudly in
+  # `to_result/2` rather than being reported as if the tool itself had raised. Exits and
+  # throws are likewise left to propagate — a dying downstream process is not a tool
+  # reporting failure.
+  defp dispatch(tool_module, id, name, input) do
+    tool_module.execute(input)
+  rescue
+    exception ->
+      # `kind`/`reason`/`stacktrace` mirror `:telemetry.span/3`'s exception metadata so generic
+      # handlers read this event correctly (`kind` is the ecosystem's `:error | :exit | :throw`,
+      # not the exception module — that's `reason.__struct__`). The stacktrace is the whole
+      # point of emitting this: without it a FunctionClauseError from deep inside a tool tells
+      # an operator nothing.
+      :telemetry.execute(
+        [:anthropic, :tool_runner, :tool_error],
+        %{system_time: System.system_time()},
+        %{
+          tool: tool_module,
+          tool_name: name,
           tool_use_id: id,
-          content: "Error: tool #{inspect(name)} is not registered",
-          is_error: true
-        })
+          kind: :error,
+          reason: exception,
+          stacktrace: __STACKTRACE__
+        }
+      )
 
-      {:ok, tool_module} ->
-        case tool_module.execute(input) do
-          {:ok, result} ->
-            Content.to_json(%Content.ToolResult{
-              tool_use_id: id,
-              content: to_string_content(result)
-            })
+      error_result(id, "#{inspect(exception.__struct__)}: #{Exception.message(exception)}")
+  else
+    result -> to_result(result, id)
+  end
 
-          {:error, reason} ->
-            Content.to_json(%Content.ToolResult{
-              tool_use_id: id,
-              content: to_string_content(reason),
-              is_error: true
-            })
-        end
-    end
+  defp to_result({:ok, result}, id), do: ok_result(id, result)
+  defp to_result({:error, reason}, id), do: error_result(id, to_string_content(reason))
+
+  defp ok_result(id, result) do
+    Content.to_json(%Content.ToolResult{tool_use_id: id, content: to_string_content(result)})
+  end
+
+  defp error_result(id, message) do
+    Content.to_json(%Content.ToolResult{
+      tool_use_id: id,
+      content: to_string_content(message),
+      is_error: true
+    })
   end
 
   defp to_string_content(result) when is_binary(result), do: result

@@ -1,3 +1,33 @@
+## 0.6.0 - 2026-08-05
+
+### Added
+- Per-request `:betas` option on `Anthropic.Messages.create/2`, `stream/2`, and `count_tokens/2` — a list of beta-flag strings sent as a single comma-joined `anthropic-beta` header, unlocking beta Messages features without touching `Client.default_headers`.
+- `Anthropic.OutputConfig.new/1` plus a `:task_budget` option on it and `json_schema/2` — builds token task budgets (beta `task-budgets-2026-03-13`; enforces the 20,000-token minimum).
+- `Anthropic.ContextManagement` — builders for server-side compaction (`compact/0`, beta `compact-2026-01-12`) and context editing (`clear_tool_uses/1`, `clear_thinking/0`, beta `context-management-2025-06-27`).
+- `Anthropic.Fallbacks` builder and the `Anthropic.Messages.Content.Fallback` response block for server-side refusal fallbacks (beta `server-side-fallback-2026-06-01`).
+- Optional `strict/0` and `cache_control/0` callbacks on the `Anthropic.Tools` behaviour — typed tool modules can now emit `strict: true` (guaranteed-schema tool use) and a `cache_control` breakpoint, not just raw wire maps.
+- `Anthropic.Messages.Message` now carries `:stop_details` — the structured refusal metadata (`category`/`explanation`) the API returns alongside `stop_reason: "refusal"`, captured both from a non-streaming response and folded from `message_delta` while streaming.
+
+### Changed
+- **`Anthropic.ToolRunner` no longer aborts a run when a tool's `execute/1` raises.** The exception becomes an `is_error` tool_result Claude can see and adapt to. Idiomatic tools raise on ordinary conditions (`File.read!/1`, `Jason.decode!/1`, an HTTP client's bang call), and discarding a 20-turn conversation — along with the history a caller needs to resume — because one of them raised is the wrong trade. A new `[:anthropic, :tool_runner, :tool_error]` telemetry event (metadata: `tool`, `tool_name`, `tool_use_id`, `kind`, `error`) fires on each rescued exception so genuine bugs stay observable rather than looping silently to `max_iterations`. Exits and throws still propagate.
+- A tool returning a value other than its declared `{:ok, _}`/`{:error, _}` still fails loudly, but now raises `FunctionClauseError` (from the new `to_result/2`) rather than `CaseClauseError`.
+- `Anthropic.Messages.StreamEvent.decode/2` now surfaces a well-formed SSE frame whose top-level `type` isn't modeled yet as `%Anthropic.Messages.StreamEvent.Unknown{}` (ignored by `StreamAccumulator`) instead of a terminal decode error — a future event type such as `tool_change` no longer taints an otherwise-valid stream.
+- `Anthropic.Messages.Content.from_json/1` decodes a `"fallback"` block into the new `Content.Fallback` struct instead of passing it through as a raw map; `Message.to_param/1` strips the declined model's internal blocks from before a mid-output fallback marker (the API rejects them on replay); and `Message.tool_uses/1` applies the same filter, so `Anthropic.ToolRunner` never executes a `tool_use` the API voided at that boundary. None of this is reachable without the `server-side-fallback-2026-06-01` beta introduced in this release.
+- `Anthropic.ToolRunner` tool dispatch and its turn loop are now expressed as pattern-matched function clauses rather than nested `case`/`if` expressions. No behavior change beyond the two items above.
+
+### Fixed
+- `Anthropic.Messages.StreamAccumulator` now accumulates `citations_delta` events onto the owning `Text` block — a streamed cited response previously dropped its citations silently (the non-streaming path already decoded them).
+
+### Upgrading from 0.5.1
+
+No API was removed or narrowed: every 0.5.1 call site compiles and behaves the same, a tool written against 0.5.1 serializes identically, and `Anthropic.OutputConfig.json_schema/1,2` returns exactly what it did before. Four behavior differences are worth knowing about:
+
+1. **A raising tool no longer halts the run.** If you relied on the exception propagating to abort, check `is_error` on the tool_result (or subscribe to the new telemetry event) instead.
+2. **Unknown stream events arrive as `%StreamEvent.Unknown{}`.** If you `case` over stream events without a catch-all clause, add one — previously an unmodeled event arrived as `%StreamEvent.Error{}` (and terminated the stream).
+3. **Streamed cited responses now populate `Text.citations`.** Assertions expecting `nil` there will need updating.
+4. **An undeclared tool return raises `FunctionClauseError`,** not `CaseClauseError`.
+5. **A tool module that already had an unrelated public `strict/0` or `cache_control/0`** will now have its return value serialized into the tool definition, since those names became optional `Anthropic.Tools` callbacks. Rename the function if it wasn't meant for the wire (a `nil` return is ignored).
+
 ## 0.5.1 - 2026-08-01
 
 ### Security

@@ -21,7 +21,8 @@ defmodule Anthropic.Messages do
           top_p: float() | nil,
           top_k: pos_integer() | nil,
           stop_sequences: list(String.t()) | nil,
-          metadata: map() | nil
+          metadata: map() | nil,
+          betas: list(String.t()) | nil
         ]
 
   @doc """
@@ -53,8 +54,11 @@ defmodule Anthropic.Messages do
   end
 
   defp do_create(client, opts) do
+    {betas, opts} = pop_betas(opts)
+
     with {:ok, params} <- Request.build(client, opts, stream: false),
-         {:ok, body} <- Anthropic.HTTPTransport.post(client, "/v1/messages", params) do
+         {:ok, body} <-
+           Anthropic.HTTPTransport.post(client, "/v1/messages", params, beta_headers(betas)) do
       {:ok, Message.from_json(body)}
     end
   end
@@ -93,9 +97,14 @@ defmodule Anthropic.Messages do
   """
   @spec stream(Client.t(), create_opts()) :: Enumerable.t()
   def stream(%Client{} = client, opts) do
+    {betas, opts} = pop_betas(opts)
+
     case Request.build(client, opts, stream: true) do
-      {:ok, params} -> Anthropic.HTTPTransport.stream(client, "/v1/messages", params)
-      {:error, error} -> raise error
+      {:ok, params} ->
+        Anthropic.HTTPTransport.stream(client, "/v1/messages", params, beta_headers(betas))
+
+      {:error, error} ->
+        raise error
     end
   end
 
@@ -121,7 +130,8 @@ defmodule Anthropic.Messages do
           messages: list(map()),
           system: String.t() | list(map()) | nil,
           tools: list(module() | map()) | nil,
-          tool_choice: map() | nil
+          tool_choice: map() | nil,
+          betas: list(String.t()) | nil
         ]
 
   @doc """
@@ -140,9 +150,28 @@ defmodule Anthropic.Messages do
   @spec count_tokens(Client.t(), count_tokens_opts()) ::
           {:ok, %{input_tokens: non_neg_integer()}} | {:error, Error.t()}
   def count_tokens(%Client{} = client, opts) do
+    {betas, opts} = pop_betas(opts)
+
     with {:ok, params} <- Request.build_count_tokens(client, opts),
-         {:ok, body} <- Anthropic.HTTPTransport.post(client, "/v1/messages/count_tokens", params) do
+         {:ok, body} <-
+           Anthropic.HTTPTransport.post(
+             client,
+             "/v1/messages/count_tokens",
+             params,
+             beta_headers(betas)
+           ) do
       {:ok, %{input_tokens: body["input_tokens"]}}
     end
   end
+
+  # Beta features (task budgets, compaction, context editing, server-side fallbacks, ...) are
+  # opted into per request via `:betas` — a list of beta-flag strings sent as a single
+  # comma-joined `anthropic-beta` header. It's pulled out of the opts here so it never lands
+  # in the request body (where the API would reject it).
+  defp pop_betas(opts) when is_list(opts), do: Keyword.pop(opts, :betas)
+  defp pop_betas(opts) when is_map(opts), do: Map.pop(opts, :betas)
+
+  defp beta_headers(nil), do: []
+  defp beta_headers([]), do: []
+  defp beta_headers(betas) when is_list(betas), do: [{"anthropic-beta", Enum.join(betas, ",")}]
 end

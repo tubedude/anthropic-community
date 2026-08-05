@@ -80,5 +80,24 @@ defmodule Anthropic.HTTPTransport.SSETest do
       {frames2, _parser} = SSE.feed(parser, "\n\r\n")
       assert frames2 == [{"ping", "{\"a\":1}"}]
     end
+
+    test "reassembles a multi-byte UTF-8 codepoint split across chunk boundaries" do
+      # "é" is <<0xC3, 0xA9>>; split the two bytes across separate raw chunks so the first
+      # chunk's buffer ends on an incomplete codepoint.
+      {frames1, parser} = SSE.feed(SSE.new(), "data: {\"text\":\"caf" <> <<0xC3>>)
+      assert frames1 == []
+
+      {frames2, _parser} = SSE.feed(parser, <<0xA9>> <> "\"}\n\n")
+
+      assert [{nil, data}] = frames2
+      assert data == "{\"text\":\"café\"}"
+      assert String.valid?(data)
+    end
+
+    test "joins multiple data: lines in a single frame with newlines, per the SSE spec" do
+      chunk = "data: line1\ndata: line2\n\n"
+
+      assert {[{nil, "line1\nline2"}], _} = SSE.feed(SSE.new(), chunk)
+    end
   end
 end

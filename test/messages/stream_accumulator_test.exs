@@ -163,5 +163,111 @@ defmodule Anthropic.Messages.StreamAccumulatorTest do
       assert {:ok, message} = StreamAccumulator.accumulate(events)
       assert [%Content.ToolUse{input: %{}}] = message.content
     end
+
+    test "ignores forward-compatible Unknown events without tainting the result" do
+      events = [
+        %SE.MessageStart{message: base_message()},
+        %SE.Unknown{type: "tool_change", data: %{"type" => "tool_change"}},
+        %SE.ContentBlockStart{index: 0, content_block: %Content.Text{text: ""}},
+        %SE.ContentBlockDelta{index: 0, delta: %{"type" => "text_delta", "text" => "hi"}},
+        %SE.ContentBlockStop{index: 0},
+        %SE.MessageDelta{delta: %{"stop_reason" => "end_turn"}, usage: %{}},
+        %SE.MessageStop{}
+      ]
+
+      assert {:ok, message} = StreamAccumulator.accumulate(events)
+      assert [%Content.Text{text: "hi"}] = message.content
+      assert message.stop_reason == "end_turn"
+    end
+
+    test "accumulates citations_delta events onto the owning text block" do
+      citation = %{
+        "type" => "char_location",
+        "cited_text" => "quoted",
+        "document_index" => 0,
+        "start_char_index" => 0,
+        "end_char_index" => 6
+      }
+
+      events = [
+        %SE.MessageStart{message: base_message()},
+        %SE.ContentBlockStart{index: 0, content_block: %Content.Text{text: "", citations: nil}},
+        %SE.ContentBlockDelta{index: 0, delta: %{"type" => "text_delta", "text" => "quoted"}},
+        %SE.ContentBlockDelta{
+          index: 0,
+          delta: %{"type" => "citations_delta", "citation" => citation}
+        },
+        %SE.ContentBlockStop{index: 0},
+        %SE.MessageDelta{delta: %{"stop_reason" => "end_turn"}, usage: %{}},
+        %SE.MessageStop{}
+      ]
+
+      assert {:ok, message} = StreamAccumulator.accumulate(events)
+
+      assert [
+               %Content.Text{
+                 text: "quoted",
+                 citations: [%Content.Citation.CharLocation{cited_text: "quoted"}]
+               }
+             ] = message.content
+    end
+
+    test "carries stop_details from message_delta into the final message" do
+      details = %{"type" => "refusal", "category" => "cyber"}
+
+      events = [
+        %SE.MessageStart{message: base_message()},
+        %SE.MessageDelta{
+          delta: %{"stop_reason" => "refusal", "stop_details" => details},
+          usage: %{}
+        },
+        %SE.MessageStop{}
+      ]
+
+      assert {:ok, message} = StreamAccumulator.accumulate(events)
+      assert message.stop_reason == "refusal"
+      assert message.stop_details == details
+    end
+
+    test "reassembles a complex tool input from many one-character input_json_delta fragments" do
+      # Exercises fragment boundaries landing mid-escape (\\n, \\\"), mid-number, and inside
+      # nested structures — the classic partial-JSON reassembly hazards.
+      input = %{
+        "neg" => -1,
+        "sci" => 1.5e10,
+        "str" => "line\nbreak \"q\" \\ back",
+        "uni" => "café ☃",
+        "nested" => %{"a" => [1, 2, %{"b" => true, "c" => nil}]}
+      }
+
+      fragments = input |> Jason.encode!() |> String.graphemes()
+
+      deltas =
+        Enum.map(fragments, fn f ->
+          %SE.ContentBlockDelta{
+            index: 0,
+            delta: %{"type" => "input_json_delta", "partial_json" => f}
+          }
+        end)
+
+      events =
+        [
+          %SE.MessageStart{message: base_message()},
+          %SE.ContentBlockStart{
+            index: 0,
+            content_block: %Content.ToolUse{id: "toolu_1", name: "t", input: nil}
+          }
+        ] ++
+          deltas ++
+          [
+            %SE.ContentBlockStop{index: 0},
+            %SE.MessageDelta{delta: %{"stop_reason" => "tool_use"}, usage: %{}},
+            %SE.MessageStop{}
+          ]
+
+      assert {:ok, message} = StreamAccumulator.accumulate(events)
+      assert [%Content.ToolUse{input: decoded}] = message.content
+      assert decoded == input
+    end
   end
 end

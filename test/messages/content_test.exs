@@ -225,6 +225,27 @@ defmodule Anthropic.Messages.ContentTest do
              }
     end
 
+    test "fallback block round-trips through from_json/to_json" do
+      wire = %{
+        "type" => "fallback",
+        "from" => %{"model" => "claude-fable-5"},
+        "to" => %{"model" => "claude-opus-4-8"}
+      }
+
+      block = Content.from_json(wire)
+
+      assert %Anthropic.Messages.Content.Fallback{
+               from: %{"model" => "claude-fable-5"},
+               to: %{"model" => "claude-opus-4-8"}
+             } = block
+
+      assert Content.to_json(block) == %{
+               type: "fallback",
+               from: %{"model" => "claude-fable-5"},
+               to: %{"model" => "claude-opus-4-8"}
+             }
+    end
+
     test "re-encodes a text block's typed citations back to wire maps" do
       block = %Text{
         text: "hi",

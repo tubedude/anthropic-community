@@ -32,6 +32,19 @@ defmodule Anthropic.Messages.MessageTest do
     test "defaults content to [] and usage to %{} when absent" do
       assert %Message{content: [], usage: %{}} = Message.from_json(%{"id" => "msg_1"})
     end
+
+    test "captures stop_details on a refusal response" do
+      body = %{
+        "id" => "msg_1",
+        "stop_reason" => "refusal",
+        "stop_details" => %{"type" => "refusal", "category" => "cyber", "explanation" => "no"}
+      }
+
+      assert %Message{
+               stop_reason: "refusal",
+               stop_details: %{"type" => "refusal", "category" => "cyber"}
+             } = Message.from_json(body)
+    end
   end
 
   describe "to_param/1" do
@@ -40,6 +53,93 @@ defmodule Anthropic.Messages.MessageTest do
 
       assert %{role: "assistant", content: [%{type: "text", text: "Hello!"}]} =
                Message.to_param(message)
+    end
+
+    test "leaves a message without a fallback block untouched" do
+      message =
+        Message.from_json(%{
+          "id" => "msg_1",
+          "role" => "assistant",
+          "content" => [
+            %{"type" => "thinking", "thinking" => "hmm", "signature" => "sig"},
+            %{"type" => "tool_use", "id" => "toolu_1", "name" => "t", "input" => %{}},
+            %{"type" => "text", "text" => "hi"}
+          ]
+        })
+
+      assert %{content: [%{type: "thinking"}, %{type: "tool_use"}, %{type: "text"}]} =
+               Message.to_param(message)
+    end
+
+    test "drops the declined model's internal blocks from before a fallback marker" do
+      message =
+        Message.from_json(%{
+          "id" => "msg_1",
+          "role" => "assistant",
+          "content" => [
+            # Declined attempt's work — must not be replayed.
+            %{"type" => "thinking", "thinking" => "declined reasoning", "signature" => "s"},
+            %{"type" => "redacted_thinking", "data" => "opaque"},
+            %{"type" => "tool_use", "id" => "toolu_1", "name" => "t", "input" => %{}},
+            %{"type" => "text", "text" => "partial output"},
+            %{
+              "type" => "fallback",
+              "from" => %{"model" => "claude-fable-5"},
+              "to" => %{"model" => "claude-opus-4-8"}
+            },
+            # Continuation model's work — replays normally.
+            %{"type" => "thinking", "thinking" => "kept", "signature" => "s2"},
+            %{"type" => "text", "text" => "final answer"}
+          ]
+        })
+
+      assert %{content: content} = Message.to_param(message)
+
+      assert [
+               %{type: "text", text: "partial output"},
+               %{type: "fallback"},
+               %{type: "thinking", thinking: "kept"},
+               %{type: "text", text: "final answer"}
+             ] = content
+    end
+
+    test "keeps a server_tool_use before the marker only when its result is present" do
+      message =
+        Message.from_json(%{
+          "id" => "msg_1",
+          "role" => "assistant",
+          "content" => [
+            %{
+              "type" => "server_tool_use",
+              "id" => "srv_1",
+              "name" => "web_search",
+              "input" => %{}
+            },
+            %{"type" => "web_search_tool_result", "tool_use_id" => "srv_1", "content" => []},
+            # Unpaired — the fallback interrupted before its result arrived.
+            %{
+              "type" => "server_tool_use",
+              "id" => "srv_2",
+              "name" => "web_search",
+              "input" => %{}
+            },
+            %{
+              "type" => "fallback",
+              "from" => %{"model" => "claude-fable-5"},
+              "to" => %{"model" => "claude-opus-4-8"}
+            },
+            %{"type" => "text", "text" => "done"}
+          ]
+        })
+
+      assert %{content: content} = Message.to_param(message)
+
+      assert [
+               %{type: "server_tool_use", id: "srv_1"},
+               %{type: "web_search_tool_result"},
+               %{type: "fallback"},
+               %{type: "text", text: "done"}
+             ] = content
     end
   end
 

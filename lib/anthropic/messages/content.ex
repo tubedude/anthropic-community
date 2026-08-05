@@ -29,7 +29,8 @@ defmodule Anthropic.Messages.Content do
     WebFetchToolResult,
     CodeExecutionToolResult,
     BashCodeExecutionToolResult,
-    TextEditorCodeExecutionToolResult
+    TextEditorCodeExecutionToolResult,
+    Fallback
   }
 
   @type t ::
@@ -46,6 +47,7 @@ defmodule Anthropic.Messages.Content do
           | CodeExecutionToolResult.t()
           | BashCodeExecutionToolResult.t()
           | TextEditorCodeExecutionToolResult.t()
+          | Fallback.t()
 
   @spec from_json(map()) :: t() | map()
   def from_json(%{"type" => "text"} = b) do
@@ -103,6 +105,10 @@ defmodule Anthropic.Messages.Content do
 
   def from_json(%{"type" => "text_editor_code_execution_tool_result"} = b) do
     %TextEditorCodeExecutionToolResult{tool_use_id: b["tool_use_id"], content: b["content"]}
+  end
+
+  def from_json(%{"type" => "fallback"} = b) do
+    %Fallback{from: b["from"], to: b["to"]}
   end
 
   def from_json(raw) when is_map(raw), do: raw
@@ -172,6 +178,10 @@ defmodule Anthropic.Messages.Content do
 
   def to_json(%TextEditorCodeExecutionToolResult{tool_use_id: id, content: content}) do
     %{type: "text_editor_code_execution_tool_result", tool_use_id: id, content: content}
+  end
+
+  def to_json(%Fallback{from: from, to: to}) do
+    %{type: "fallback", from: from, to: to} |> compact()
   end
 
   def to_json(%Image{
