@@ -9,11 +9,23 @@
 - `Anthropic.Messages.Message` now carries `:stop_details` — the structured refusal metadata (`category`/`explanation`) the API returns alongside `stop_reason: "refusal"`, captured both from a non-streaming response and folded from `message_delta` while streaming.
 
 ### Changed
+- **`Anthropic.ToolRunner` no longer aborts a run when a tool's `execute/1` raises.** The exception becomes an `is_error` tool_result Claude can see and adapt to. Idiomatic tools raise on ordinary conditions (`File.read!/1`, `Jason.decode!/1`, an HTTP client's bang call), and discarding a 20-turn conversation — along with the history a caller needs to resume — because one of them raised is the wrong trade. A new `[:anthropic, :tool_runner, :tool_error]` telemetry event (metadata: `tool`, `tool_name`, `tool_use_id`, `kind`, `error`) fires on each rescued exception so genuine bugs stay observable rather than looping silently to `max_iterations`. Exits and throws still propagate.
+- A tool returning a value other than its declared `{:ok, _}`/`{:error, _}` still fails loudly, but now raises `FunctionClauseError` (from the new `to_result/2`) rather than `CaseClauseError`.
 - `Anthropic.Messages.StreamEvent.decode/2` now surfaces a well-formed SSE frame whose top-level `type` isn't modeled yet as `%Anthropic.Messages.StreamEvent.Unknown{}` (ignored by `StreamAccumulator`) instead of a terminal decode error — a future event type such as `tool_change` no longer taints an otherwise-valid stream.
+- `Anthropic.Messages.Content.from_json/1` decodes a `"fallback"` block into the new `Content.Fallback` struct instead of passing it through as a raw map, and `Message.to_param/1` strips the declined model's internal blocks from before a mid-output fallback marker (the API rejects them on replay). Neither is reachable without the `server-side-fallback-2026-06-01` beta introduced in this release.
+- `Anthropic.ToolRunner` tool dispatch and its turn loop are now expressed as pattern-matched function clauses rather than nested `case`/`if` expressions. No behavior change beyond the two items above.
 
 ### Fixed
-- `Anthropic.Messages.StreamAccumulator` now accumulates `citations_delta` events onto the owning `Text` block — a streamed cited response previously dropped its citations (the non-streaming path already decoded them).
-- `Anthropic.ToolRunner` now turns an exception raised by a tool's `execute/1` into an `is_error` tool_result Claude can see and adapt to, instead of discarding the whole run — idiomatic tools raise on ordinary conditions (`File.read!/1`, `Jason.decode!/1`), and losing a 20-turn conversation to one of them is the wrong trade. A new `[:anthropic, :tool_runner, :tool_error]` telemetry event (metadata: `tool`, `tool_name`, `tool_use_id`, `kind`, `error`) fires on each rescued exception so genuine bugs stay observable. Exits and throws still propagate, and a tool returning a value other than its declared `{:ok, _}`/`{:error, _}` still fails loudly. Tool dispatch is also now expressed as pattern-matched function clauses rather than nested `case` expressions.
+- `Anthropic.Messages.StreamAccumulator` now accumulates `citations_delta` events onto the owning `Text` block — a streamed cited response previously dropped its citations silently (the non-streaming path already decoded them).
+
+### Upgrading from 0.5.1
+
+No API was removed or narrowed: every 0.5.1 call site compiles and behaves the same, a tool written against 0.5.1 serializes identically, and `Anthropic.OutputConfig.json_schema/1,2` returns exactly what it did before. Four behavior differences are worth knowing about:
+
+1. **A raising tool no longer halts the run.** If you relied on the exception propagating to abort, check `is_error` on the tool_result (or subscribe to the new telemetry event) instead.
+2. **Unknown stream events arrive as `%StreamEvent.Unknown{}`.** If you `case` over stream events without a catch-all clause, add one — previously an unmodeled event arrived as `%StreamEvent.Error{}` (and terminated the stream).
+3. **Streamed cited responses now populate `Text.citations`.** Assertions expecting `nil` there will need updating.
+4. **An undeclared tool return raises `FunctionClauseError`,** not `CaseClauseError`.
 
 ## 0.5.1 - 2026-08-01
 
