@@ -24,13 +24,46 @@ defmodule Anthropic.Fallbacks do
       Anthropic.Fallbacks.build([[model: "claude-opus-4-8", max_tokens: 4096]])
   """
 
+  # The API accepts 1–3 fallback entries and requires the models be distinct.
+  @max_entries 3
+
   @doc """
   Builds a `fallbacks` list. Each entry is either a bare model-id string or a keyword
   list / map carrying `:model` (required) and an optional `:max_tokens` override for that
   attempt.
+
+  Raises `ArgumentError` if the list is empty, longer than #{@max_entries} entries, or names
+  the same model twice — all three are rejected by the API, so failing here keeps the round
+  trip out of it. (`ArgumentError` rather than `NimbleOptions.ValidationError`: this validates
+  a positional argument, not an options list.)
   """
   @spec build(list(String.t() | keyword() | map())) :: list(map())
-  def build(entries) when is_list(entries), do: Enum.map(entries, &entry/1)
+  def build(entries) when is_list(entries) do
+    entries
+    |> Enum.map(&entry/1)
+    |> validate_entries()
+  end
+
+  defp validate_entries([]) do
+    raise ArgumentError, "fallbacks requires at least one entry"
+  end
+
+  defp validate_entries(entries) when length(entries) > @max_entries do
+    raise ArgumentError,
+          "fallbacks accepts at most #{@max_entries} entries, got: #{length(entries)}"
+  end
+
+  defp validate_entries(entries) do
+    models = Enum.map(entries, & &1.model)
+
+    case models -- Enum.uniq(models) do
+      [] ->
+        entries
+
+      [duplicate | _rest] ->
+        raise ArgumentError, "duplicate fallback model: #{inspect(duplicate)}"
+    end
+  end
 
   defp entry(model) when is_binary(model), do: %{model: model}
 

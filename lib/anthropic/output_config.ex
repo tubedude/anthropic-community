@@ -38,11 +38,7 @@ defmodule Anthropic.OutputConfig do
               doc: "Reasoning effort level to apply while producing the output."
             ],
             task_budget: [
-              type: :keyword_list,
-              keys: [
-                total: [type: :pos_integer, required: true],
-                remaining: [type: :pos_integer]
-              ],
+              type: {:custom, __MODULE__, :__validate_task_budget__, []},
               doc:
                 "Token budget for an agentic loop (min 20,000). `total` is required; `remaining` defaults to `total` server-side — only pass it when you compact/rewrite history between requests. Requires the `task-budgets-2026-03-13` beta header."
             ]
@@ -50,6 +46,11 @@ defmodule Anthropic.OutputConfig do
 
   # The API's documented floor for a task budget's `total`.
   @task_budget_min 20_000
+
+  @task_budget_schema NimbleOptions.new!(
+                        total: [type: :pos_integer, required: true],
+                        remaining: [type: :pos_integer]
+                      )
 
   @doc """
   Builds an `output_config` map from `effort` and/or `task_budget` options, without a
@@ -83,17 +84,41 @@ defmodule Anthropic.OutputConfig do
     |> Map.put(:format, %{type: "json_schema", schema: json_schema})
   end
 
+  @doc false
+  # Validated through NimbleOptions' `{:custom, ...}` hook rather than inline so an
+  # out-of-range budget raises the same `NimbleOptions.ValidationError` as every other bad
+  # option in this schema, instead of a separate `ArgumentError` callers would have to rescue
+  # differently.
+  def __validate_task_budget__(task_budget) when is_list(task_budget) do
+    case NimbleOptions.validate(task_budget, @task_budget_schema) do
+      {:ok, opts} ->
+        validate_task_budget_floor(opts)
+
+      # The `{:custom, ...}` contract wants `{:error, message}` — hand back the nested
+      # schema's message so NimbleOptions can re-wrap it against the `:task_budget` key.
+      {:error, %NimbleOptions.ValidationError{} = error} ->
+        {:error, Exception.message(error)}
+    end
+  end
+
+  def __validate_task_budget__(other) do
+    {:error, "expected a keyword list, got: #{inspect(other)}"}
+  end
+
+  defp validate_task_budget_floor(opts) do
+    total = opts[:total]
+
+    if total < @task_budget_min do
+      {:error, "total must be at least #{@task_budget_min} tokens, got: #{total}"}
+    else
+      {:ok, opts}
+    end
+  end
+
   defp build_task_budget(nil), do: nil
 
   defp build_task_budget(task_budget) do
-    total = task_budget[:total]
-
-    if total < @task_budget_min do
-      raise ArgumentError,
-            "task_budget total must be at least #{@task_budget_min} tokens, got: #{total}"
-    end
-
-    %{type: "tokens", total: total}
+    %{type: "tokens", total: task_budget[:total]}
     |> maybe_put(:remaining, task_budget[:remaining])
   end
 

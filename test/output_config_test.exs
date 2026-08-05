@@ -57,8 +57,14 @@ defmodule Anthropic.OutputConfigTest do
     end
 
     test "raises when the task_budget total is below the 20k minimum" do
-      assert_raise ArgumentError, ~r/at least 20000 tokens/, fn ->
+      assert_raise NimbleOptions.ValidationError, ~r/at least 20000 tokens/, fn ->
         OutputConfig.new(task_budget: [total: 1_000])
+      end
+    end
+
+    test "raises when task_budget isn't a keyword list" do
+      assert_raise NimbleOptions.ValidationError, fn ->
+        OutputConfig.new(task_budget: 64_000)
       end
     end
 

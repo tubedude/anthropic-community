@@ -65,6 +65,11 @@ defmodule Anthropic.Tools do
   @doc "Serializes a tool module (or a raw wire-shape map, passed through unchanged) into a `tools` request param entry."
   @spec to_param(module() | map()) :: map()
   def to_param(tool_module) when is_atom(tool_module) do
+    # Once per tool, not once per optional callback: `function_exported?/3` answers `false` for
+    # a module that simply hasn't been loaded yet (lazy loading in a release), so the module
+    # has to be resolved first — but doing it per callback repeated the lookup for no gain.
+    Code.ensure_loaded(tool_module)
+
     %{
       name: tool_module.name(),
       description: tool_module.description(),
@@ -84,8 +89,6 @@ defmodule Anthropic.Tools do
   # conditional `def cache_control, do: nil` would put a literal `"cache_control": null` on
   # the wire.
   defp maybe_put_callback(param, tool_module, callback) do
-    Code.ensure_loaded(tool_module)
-
     with true <- function_exported?(tool_module, callback, 0),
          value when not is_nil(value) <- apply(tool_module, callback, []) do
       Map.put(param, callback, value)

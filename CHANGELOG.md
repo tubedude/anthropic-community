@@ -1,4 +1,4 @@
-## 0.6.0 - 2026-08-01
+## 0.6.0 - 2026-08-05
 
 ### Added
 - Per-request `:betas` option on `Anthropic.Messages.create/2`, `stream/2`, and `count_tokens/2` — a list of beta-flag strings sent as a single comma-joined `anthropic-beta` header, unlocking beta Messages features without touching `Client.default_headers`.

@@ -5,7 +5,19 @@ defmodule Anthropic.Messages.Message do
   """
 
   alias Anthropic.Messages.Content
-  alias Anthropic.Messages.Content.ToolUse
+
+  alias Anthropic.Messages.Content.{
+    ToolUse,
+    ServerToolUse,
+    Thinking,
+    RedactedThinking,
+    Fallback,
+    WebSearchToolResult,
+    WebFetchToolResult,
+    CodeExecutionToolResult,
+    BashCodeExecutionToolResult,
+    TextEditorCodeExecutionToolResult
+  }
 
   defstruct [
     :id,
@@ -49,13 +61,76 @@ defmodule Anthropic.Messages.Message do
   @doc """
   Converts this message into a plain map suitable for the `messages` request param, for
   continuing a conversation (tool-use loop, multi-turn chat).
+
+  If the message contains a `fallback` block (server-side refusal fallbacks — see
+  `Anthropic.Fallbacks`), the model-internal blocks that precede the final marker are
+  dropped, since the API rejects a replayed turn that carries the declined model's
+  reasoning. Messages without a fallback block — effectively all of them — pass through
+  untouched.
   """
   @spec to_param(t()) :: map()
   def to_param(%__MODULE__{role: role, content: content}) do
-    %{role: role, content: Enum.map(content, &Content.to_json/1)}
+    %{role: role, content: content |> echo_safe_content() |> Enum.map(&Content.to_json/1)}
   end
 
-  @doc "True if this message is asking the caller to run tools."
+  # After a mid-output fallback the turn contains work from two models. The API requires that
+  # `thinking`, `redacted_thinking`, `tool_use`, and any unpaired `server_tool_use` block
+  # *before* the final `fallback` marker be omitted when the turn is echoed back — they
+  # belong to the model that declined, not the one that continued. Text blocks, paired
+  # server-tool blocks, and everything after the boundary replay normally; the marker itself
+  # is an ignored audit block, so it's kept.
+  defp echo_safe_content(content) do
+    case last_fallback_index(content) do
+      nil ->
+        content
+
+      index ->
+        {before_marker, from_marker} = Enum.split(content, index)
+        paired = paired_tool_use_ids(content)
+
+        Enum.filter(before_marker, &echoable_before_fallback?(&1, paired)) ++ from_marker
+    end
+  end
+
+  defp last_fallback_index(content) do
+    content
+    |> Enum.with_index()
+    |> Enum.reduce(nil, fn
+      {%Fallback{}, index}, _last -> index
+      _other, last -> last
+    end)
+  end
+
+  defp echoable_before_fallback?(%Thinking{}, _paired), do: false
+  defp echoable_before_fallback?(%RedactedThinking{}, _paired), do: false
+  defp echoable_before_fallback?(%ToolUse{}, _paired), do: false
+
+  defp echoable_before_fallback?(%ServerToolUse{id: id}, paired),
+    do: MapSet.member?(paired, id)
+
+  defp echoable_before_fallback?(_block, _paired), do: true
+
+  # `server_tool_use` blocks replay only alongside their matching result block.
+  defp paired_tool_use_ids(content) do
+    content
+    |> Enum.map(&result_tool_use_id/1)
+    |> Enum.reject(&is_nil/1)
+    |> MapSet.new()
+  end
+
+  defp result_tool_use_id(%WebSearchToolResult{tool_use_id: id}), do: id
+  defp result_tool_use_id(%WebFetchToolResult{tool_use_id: id}), do: id
+  defp result_tool_use_id(%CodeExecutionToolResult{tool_use_id: id}), do: id
+  defp result_tool_use_id(%BashCodeExecutionToolResult{tool_use_id: id}), do: id
+  defp result_tool_use_id(%TextEditorCodeExecutionToolResult{tool_use_id: id}), do: id
+  defp result_tool_use_id(_block), do: nil
+
+  @doc """
+  True if this message is asking the caller to run tools.
+
+  `Anthropic.ToolRunner` matches `stop_reason: "tool_use"` in a function head for the same
+  condition rather than calling this, so the two must be changed together.
+  """
   @spec tool_use?(t()) :: boolean()
   def tool_use?(%__MODULE__{stop_reason: "tool_use"}), do: true
   def tool_use?(%__MODULE__{}), do: false
