@@ -111,6 +111,11 @@ defmodule Anthropic.ToolRunner do
     tool_module.execute(input)
   rescue
     exception ->
+      # `kind`/`reason`/`stacktrace` mirror `:telemetry.span/3`'s exception metadata so generic
+      # handlers read this event correctly (`kind` is the ecosystem's `:error | :exit | :throw`,
+      # not the exception module — that's `reason.__struct__`). The stacktrace is the whole
+      # point of emitting this: without it a FunctionClauseError from deep inside a tool tells
+      # an operator nothing.
       :telemetry.execute(
         [:anthropic, :tool_runner, :tool_error],
         %{system_time: System.system_time()},
@@ -118,8 +123,9 @@ defmodule Anthropic.ToolRunner do
           tool: tool_module,
           tool_name: name,
           tool_use_id: id,
-          kind: exception.__struct__,
-          error: exception
+          kind: :error,
+          reason: exception,
+          stacktrace: __STACKTRACE__
         }
       )
 

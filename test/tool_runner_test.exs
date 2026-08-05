@@ -139,7 +139,10 @@ defmodule Anthropic.ToolRunnerTest do
       assert metadata.tool == RaisingTool
       assert metadata.tool_name == "raising_tool"
       assert metadata.tool_use_id == "toolu_1"
-      assert metadata.kind == RuntimeError
+      # kind/reason/stacktrace follow :telemetry.span/3's exception-metadata convention.
+      assert metadata.kind == :error
+      assert %RuntimeError{message: "kaboom"} = metadata.reason
+      assert is_list(metadata.stacktrace) and metadata.stacktrace != []
     end
 
     # The rescue is scoped to `execute/1` alone — a tool violating its declared return
@@ -161,6 +164,69 @@ defmodule Anthropic.ToolRunnerTest do
           [BadReturnTool]
         )
       end
+    end
+  end
+
+  describe "run/4 with a mid-output fallback" do
+    # A tool_use the API voided at the fallback boundary must not be executed: it would fire
+    # real side effects for a discarded call, and its tool_result would have no matching
+    # tool_use in the replayed turn (which to_param/1 strips), 400ing the next request.
+    test "skips the declined model's tool_use and replays a matched turn", %{client: client} do
+      fallback_turn = %{
+        "id" => "msg_1",
+        "type" => "message",
+        "role" => "assistant",
+        "content" => [
+          %{
+            "type" => "tool_use",
+            "id" => "toolu_declined",
+            "name" => "mock_tool",
+            "input" => %{}
+          },
+          %{
+            "type" => "fallback",
+            "from" => %{"model" => "claude-fable-5"},
+            "to" => %{"model" => "claude-opus-4-8"}
+          },
+          %{"type" => "tool_use", "id" => "toolu_kept", "name" => "mock_tool", "input" => %{}}
+        ],
+        "model" => "claude-opus-4-8",
+        "stop_reason" => "tool_use",
+        "usage" => %{"input_tokens" => 10, "output_tokens" => 5}
+      }
+
+      Anthropic.MockHTTPAdapter
+      |> expect(:request, fn _req, _pool, _opts -> {:ok, response(200, fallback_turn)} end)
+      |> expect(:request, fn req, _pool, _opts ->
+        # Every tool_result in the follow-up must match a tool_use in the replayed turn.
+        %{"messages" => messages} = Jason.decode!(req.body)
+        assistant = Enum.find(messages, &(&1["role"] == "assistant"))
+        user_turn = List.last(messages)
+
+        replayed_ids =
+          for %{"type" => "tool_use", "id" => tid} <- assistant["content"], do: tid
+
+        result_ids = for %{"tool_use_id" => tid} <- user_turn["content"], do: tid
+
+        assert replayed_ids == ["toolu_kept"]
+        assert result_ids == ["toolu_kept"]
+
+        {:ok, response(200, final_text_body("done"))}
+      end)
+
+      assert {:ok, _message, history} =
+               ToolRunner.run(
+                 client,
+                 [
+                   model: "claude-fable-5",
+                   max_tokens: 100,
+                   messages: [%{role: "user", content: "..."}]
+                 ],
+                 [MockTool]
+               )
+
+      assert %{role: "user", content: [only_result]} = Enum.at(history, 2)
+      assert only_result.tool_use_id == "toolu_kept"
     end
   end
 

@@ -36,6 +36,22 @@ defmodule Anthropic.FallbacksTest do
     end
   end
 
+  test "build/1 normalizes a string-keyed map entry to the atom key" do
+    assert Fallbacks.build([%{"model" => "claude-opus-4-8"}]) == [%{model: "claude-opus-4-8"}]
+  end
+
+  test "build/1 catches duplicates across mixed entry shapes" do
+    assert_raise ArgumentError, ~r/duplicate fallback model/, fn ->
+      Fallbacks.build(["claude-opus-4-8", %{"model" => "claude-opus-4-8"}])
+    end
+  end
+
+  test "build/1 raises ArgumentError, not KeyError, for a map without a model" do
+    assert_raise ArgumentError, ~r/requires a :model key/, fn ->
+      Fallbacks.build([%{"max_tokens" => 10}])
+    end
+  end
+
   test "build/1 rejects duplicate models" do
     assert_raise ArgumentError, ~r/duplicate fallback model/, fn ->
       Fallbacks.build(["claude-opus-4-8", "claude-opus-4-8"])

@@ -34,7 +34,14 @@ defmodule Anthropic.ContextManagement do
       ])
   """
 
-  @doc "Wraps one or more edit maps into a `context_management` param."
+  @doc """
+  Wraps zero or more edit maps into a `context_management` param.
+
+  An empty list is allowed and produces `%{edits: []}` — a no-op the API accepts, which is
+  useful when edits are assembled conditionally. (Contrast `Anthropic.Fallbacks.build/1`,
+  which rejects an empty list: the API rejects an empty `fallbacks` array, so there's nothing
+  to be gained by sending one.)
+  """
   @spec new(list(map())) :: map()
   def new(edits) when is_list(edits), do: %{edits: edits}
 

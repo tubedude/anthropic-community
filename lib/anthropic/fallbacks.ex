@@ -72,7 +72,20 @@ defmodule Anthropic.Fallbacks do
     |> maybe_put(:max_tokens, opts[:max_tokens])
   end
 
-  defp entry(%{} = map), do: map
+  # Normalize at the boundary so `validate_entries/1` can rely on an atom `:model` key —
+  # otherwise a JSON-shaped `%{"model" => _}` leaks a confusing KeyError out of an internal
+  # helper and slips past duplicate detection.
+  defp entry(%{model: _} = map), do: map
+
+  defp entry(%{"model" => model} = map) do
+    map
+    |> Map.delete("model")
+    |> Map.put(:model, model)
+  end
+
+  defp entry(%{} = map) do
+    raise ArgumentError, "fallback entry requires a :model key, got: #{inspect(map)}"
+  end
 
   defp maybe_put(map, _key, nil), do: map
   defp maybe_put(map, key, value), do: Map.put(map, key, value)

@@ -86,7 +86,9 @@ defmodule Anthropic.Messages.Message do
 
       index ->
         {before_marker, from_marker} = Enum.split(content, index)
-        paired = paired_tool_use_ids(content)
+        # Scoped to the pre-marker slice: a result block after the boundary belongs to the
+        # continuation model, so it can't be what pairs a declined `server_tool_use`.
+        paired = paired_tool_use_ids(before_marker)
 
         Enum.filter(before_marker, &echoable_before_fallback?(&1, paired)) ++ from_marker
     end
@@ -135,9 +137,19 @@ defmodule Anthropic.Messages.Message do
   def tool_use?(%__MODULE__{stop_reason: "tool_use"}), do: true
   def tool_use?(%__MODULE__{}), do: false
 
-  @doc "All `tool_use` content blocks in this message, in order."
+  @doc """
+  All `tool_use` content blocks the assistant is asking the caller to run, in order.
+
+  Filtered through the same replay rules as `to_param/1`: a `tool_use` belonging to a model
+  that declined before a mid-output `fallback` marker is excluded, because the API voids it
+  at the boundary and strips it from the replayed turn. Executing one would fire real side
+  effects for a call the API discarded, and would leave its `tool_result` unmatched in the
+  next request. Read `message.content` directly to inspect the declined attempt.
+  """
   @spec tool_uses(t()) :: list(ToolUse.t())
   def tool_uses(%__MODULE__{content: content}) do
-    Enum.filter(content, &match?(%ToolUse{}, &1))
+    content
+    |> echo_safe_content()
+    |> Enum.filter(&match?(%ToolUse{}, &1))
   end
 end
