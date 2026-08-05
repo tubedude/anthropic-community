@@ -54,10 +54,27 @@ defmodule Anthropic.ToolRunnerTest do
     def execute(_input), do: raise("kaboom")
   end
 
-  describe "run/4 tool crash safety" do
-    test "a tool that raises becomes an is_error result and the loop continues", %{
-      client: client
-    } do
+  defmodule BadReturnTool do
+    use Anthropic.Tools
+
+    @impl true
+    def name, do: "bad_return_tool"
+    @impl true
+    def description, do: "Returns an undeclared value."
+    @impl true
+    def input_schema, do: %{"type" => "object", "properties" => %{}}
+    @impl true
+    def execute(_input), do: :not_a_result_tuple
+  end
+
+  @doc false
+  # Named (not anonymous) so :telemetry doesn't warn about a non-upgradable handler.
+  def forward_telemetry(event, measurements, metadata, pid) do
+    send(pid, {:telemetry, event, measurements, metadata})
+  end
+
+  describe "run/4 tool failure semantics" do
+    test "a raising tool becomes an is_error result and the loop continues", %{client: client} do
       Anthropic.MockHTTPAdapter
       |> expect(:request, fn _req, _pool, _opts ->
         {:ok, response(200, tool_use_body([{"toolu_1", "raising_tool", %{}}]))}
@@ -80,6 +97,70 @@ defmodule Anthropic.ToolRunnerTest do
       assert %{role: "user", content: [result]} = Enum.at(history, 2)
       assert result.is_error == true
       assert result.content =~ "kaboom"
+      assert result.content =~ "RuntimeError"
+    end
+
+    test "a raising tool emits a tool_error telemetry event so bugs stay observable", %{
+      client: client
+    } do
+      handler = {__MODULE__, :tool_error, self()}
+
+      :telemetry.attach(
+        handler,
+        [:anthropic, :tool_runner, :tool_error],
+        &__MODULE__.forward_telemetry/4,
+        self()
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      Anthropic.MockHTTPAdapter
+      |> expect(:request, fn _req, _pool, _opts ->
+        {:ok, response(200, tool_use_body([{"toolu_1", "raising_tool", %{}}]))}
+      end)
+      |> expect(:request, fn _req, _pool, _opts ->
+        {:ok, response(200, final_text_body("Recovered."))}
+      end)
+
+      {:ok, _message, _history} =
+        ToolRunner.run(
+          client,
+          [
+            model: "claude-opus-4-8",
+            max_tokens: 100,
+            messages: [%{role: "user", content: "Use the tool"}]
+          ],
+          [RaisingTool]
+        )
+
+      assert_receive {:telemetry, [:anthropic, :tool_runner, :tool_error], _measurements,
+                      metadata}
+
+      assert metadata.tool == RaisingTool
+      assert metadata.tool_name == "raising_tool"
+      assert metadata.tool_use_id == "toolu_1"
+      assert metadata.kind == RuntimeError
+    end
+
+    # The rescue is scoped to `execute/1` alone — a tool violating its declared return
+    # contract still fails loudly instead of being reported as if the tool had raised.
+    test "a tool returning an undeclared value fails loudly", %{client: client} do
+      Anthropic.MockHTTPAdapter
+      |> expect(:request, fn _req, _pool, _opts ->
+        {:ok, response(200, tool_use_body([{"toolu_1", "bad_return_tool", %{}}]))}
+      end)
+
+      assert_raise FunctionClauseError, fn ->
+        ToolRunner.run(
+          client,
+          [
+            model: "claude-opus-4-8",
+            max_tokens: 100,
+            messages: [%{role: "user", content: "Use the tool"}]
+          ],
+          [BadReturnTool]
+        )
+      end
     end
   end
 

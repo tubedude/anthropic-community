@@ -76,32 +76,47 @@ defmodule Anthropic.ToolRunner do
     dispatch(Map.get(tool_map, name), id, name, input)
   end
 
+  # An unregistered tool is a runtime condition, not a code fault — the model named a tool
+  # that doesn't exist, so hand that back as an `is_error` result it can see and correct.
   defp dispatch(nil, id, name, _input) do
     error_result(id, "Error: tool #{inspect(name)} is not registered")
   end
 
-  # A tool's `execute/1` runs arbitrary caller code — a raise, throw, or exit (or a return
-  # value that isn't the documented `{:ok, _}`/`{:error, _}`) must become an `is_error`
-  # tool_result Claude can see and adapt to, never a crash that takes down the whole loop.
-  defp dispatch(tool_module, id, _name, input) do
-    input
-    |> tool_module.execute()
-    |> to_result(id)
+  # `ToolRunner` is the boundary between arbitrary tool code and a long-lived conversation,
+  # so an exception from `execute/1` becomes an `is_error` result the model can adapt to
+  # rather than discarding the whole run. Idiomatic tools raise on ordinary conditions
+  # (`File.read!/1`, `Jason.decode!/1`, an HTTP client's bang call), so this is not
+  # bug-swallowing — but a `[:anthropic, :tool_runner, :tool_error]` telemetry event fires
+  # so genuine bugs stay observable instead of silently looping to `max_iterations`.
+  #
+  # `else` keeps the rescue scoped to `execute/1` alone: a tool returning something other
+  # than the `{:ok, _}`/`{:error, _}` its behaviour declares still fails loudly in
+  # `to_result/2` rather than being reported as if the tool itself had raised. Exits and
+  # throws are likewise left to propagate — a dying downstream process is not a tool
+  # reporting failure.
+  defp dispatch(tool_module, id, name, input) do
+    tool_module.execute(input)
   rescue
     exception ->
-      error_result(
-        id,
-        "tool raised #{inspect(exception.__struct__)}: #{Exception.message(exception)}"
+      :telemetry.execute(
+        [:anthropic, :tool_runner, :tool_error],
+        %{system_time: System.system_time()},
+        %{
+          tool: tool_module,
+          tool_name: name,
+          tool_use_id: id,
+          kind: exception.__struct__,
+          error: exception
+        }
       )
-  catch
-    kind, value -> error_result(id, "tool #{kind}: #{inspect(value)}")
+
+      error_result(id, "#{inspect(exception.__struct__)}: #{Exception.message(exception)}")
+  else
+    result -> to_result(result, id)
   end
 
   defp to_result({:ok, result}, id), do: ok_result(id, result)
   defp to_result({:error, reason}, id), do: error_result(id, to_string_content(reason))
-
-  defp to_result(other, id),
-    do: error_result(id, "tool returned an unexpected value: #{inspect(other)}")
 
   defp ok_result(id, result) do
     Content.to_json(%Content.ToolResult{tool_use_id: id, content: to_string_content(result)})

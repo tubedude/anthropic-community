@@ -13,7 +13,7 @@
 
 ### Fixed
 - `Anthropic.Messages.StreamAccumulator` now accumulates `citations_delta` events onto the owning `Text` block — a streamed cited response previously dropped its citations (the non-streaming path already decoded them).
-- `Anthropic.ToolRunner` now turns a tool's `execute/1` that raises, throws, exits, or returns an unexpected value into an `is_error` tool_result Claude can see and adapt to, instead of crashing the agentic loop — matching the documented contract.
+- `Anthropic.ToolRunner` now turns an exception raised by a tool's `execute/1` into an `is_error` tool_result Claude can see and adapt to, instead of discarding the whole run — idiomatic tools raise on ordinary conditions (`File.read!/1`, `Jason.decode!/1`), and losing a 20-turn conversation to one of them is the wrong trade. A new `[:anthropic, :tool_runner, :tool_error]` telemetry event (metadata: `tool`, `tool_name`, `tool_use_id`, `kind`, `error`) fires on each rescued exception so genuine bugs stay observable. Exits and throws still propagate, and a tool returning a value other than its declared `{:ok, _}`/`{:error, _}` still fails loudly. Tool dispatch is also now expressed as pattern-matched function clauses rather than nested `case` expressions.
 
 ## 0.5.1 - 2026-08-01
 
