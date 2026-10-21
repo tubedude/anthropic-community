@@ -22,6 +22,7 @@ defmodule Anthropic.Messages do
           top_k: pos_integer() | nil,
           stop_sequences: list(String.t()) | nil,
           metadata: map() | nil,
+          cache_control: map() | nil,
           betas: list(String.t()) | nil
         ]
 
@@ -131,6 +132,8 @@ defmodule Anthropic.Messages do
           system: String.t() | list(map()) | nil,
           tools: list(module() | map()) | nil,
           tool_choice: map() | nil,
+          thinking: map() | nil,
+          cache_control: map() | nil,
           betas: list(String.t()) | nil
         ]
 

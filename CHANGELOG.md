@@ -1,7 +1,13 @@
-## 0.6.0 - 2026-08-05
+## 0.6.0 - 2026-10-21
+
+### Security
+- Bumped `finch` from `~> 0.23` to `~> 0.24`, pulling in `mint` 1.11.0 and `hpax` 1.1.0 to resolve several CVEs in the HTTP stack:
+  - `mint` 1.9.3 → 1.11.0 — fixes CVE-2026-82729 (MEDIUM, quadratic chunk-size parsing DoS), CVE-2026-82728 (HIGH, unbounded status-line / chunk-extension buffering memory DoS), CVE-2026-91043 (HIGH, HPACK cookie memory exhaustion), CVE-2026-82672 (MEDIUM, response smuggling), CVE-2026-92103 (MEDIUM), and CVE-2026-94194 (MEDIUM, non-final chunked framing smuggling).
+  - `hpax` 1.0.4 → 1.1.0.
 
 ### Added
 - Per-request `:betas` option on `Anthropic.Messages.create/2`, `stream/2`, and `count_tokens/2` — a list of beta-flag strings sent as a single comma-joined `anthropic-beta` header, unlocking beta Messages features without touching `Client.default_headers`.
+- Top-level `:cache_control` option on `Anthropic.Messages.create/2`, `stream/2`, and `count_tokens/2` (and typed in `create_opts`/`count_tokens_opts`) for automatic prompt caching without marking individual content blocks.
 - `Anthropic.OutputConfig.new/1` plus a `:task_budget` option on it and `json_schema/2` — builds token task budgets (beta `task-budgets-2026-03-13`; enforces the 20,000-token minimum).
 - `Anthropic.ContextManagement` — builders for server-side compaction (`compact/0`, beta `compact-2026-01-12`) and context editing (`clear_tool_uses/1`, `clear_thinking/0`, beta `context-management-2025-06-27`).
 - `Anthropic.Fallbacks` builder and the `Anthropic.Messages.Content.Fallback` response block for server-side refusal fallbacks (beta `server-side-fallback-2026-06-01`).

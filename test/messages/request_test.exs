@@ -218,5 +218,37 @@ defmodule Anthropic.Messages.RequestTest do
       assert [%{type: "text", text: "Big context", cache_control: %{type: "ephemeral"}}] =
                Enum.at(params.messages, 0).content
     end
+
+    test "passes a top-level :cache_control option straight through to the wire params", %{
+      client: client
+    } do
+      cache_control = Anthropic.CacheControl.ephemeral()
+
+      assert {:ok, %{cache_control: ^cache_control}} =
+               Request.build(
+                 client,
+                 [
+                   model: "claude-opus-4-8",
+                   max_tokens: 100,
+                   messages: [%{role: "user", content: "Hi"}],
+                   cache_control: cache_control
+                 ],
+                 stream: false
+               )
+    end
+
+    test "passes a top-level :cache_control option straight through in build_count_tokens/2", %{
+      client: client
+    } do
+      cache_control = Anthropic.CacheControl.ephemeral()
+
+      assert {:ok, %{cache_control: ^cache_control}} =
+               Request.build_count_tokens(
+                 client,
+                 model: "claude-opus-4-8",
+                 messages: [%{role: "user", content: "Hi"}],
+                 cache_control: cache_control
+               )
+    end
   end
 end

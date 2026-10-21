@@ -3,13 +3,23 @@ defmodule Anthropic.CacheControl do
   Builds `cache_control` maps for [prompt
   caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching). Attach the
   result to a content block's `:cache_control` field
-  (`Anthropic.Messages.Content.{Text, Image, ToolUse, ToolResult}`) to mark it as a cache
-  breakpoint.
+  (`Anthropic.Messages.Content.{Text, Image, ToolUse, ToolResult}`) to mark an explicit cache
+  breakpoint, or pass it as the top-level `:cache_control` option on `Anthropic.Messages.create/2`
+  for automatic prompt caching.
 
   ## Examples
 
+      # Explicit breakpoint on a content block:
       %Anthropic.Messages.Content.Text{text: large_system_prompt, cache_control: Anthropic.CacheControl.ephemeral()}
       %Anthropic.Messages.Content.Text{text: large_system_prompt, cache_control: Anthropic.CacheControl.ephemeral(ttl: "1h")}
+
+      # Top-level automatic prompt caching:
+      Anthropic.Messages.create(client,
+        model: "claude-opus-4-8",
+        max_tokens: 1024,
+        cache_control: Anthropic.CacheControl.ephemeral(),
+        messages: [%{role: "user", content: "Hello"}]
+      )
   """
 
   @schema NimbleOptions.new!(

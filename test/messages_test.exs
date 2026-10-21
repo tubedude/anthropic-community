@@ -38,6 +38,22 @@ defmodule Anthropic.MessagesTest do
                  messages: [%{role: "user", content: "Hi"}]
                )
     end
+
+    test "sends top-level cache_control in request body", %{client: client} do
+      Anthropic.MockHTTPAdapter
+      |> expect(:request, fn req, _pool, _opts ->
+        assert %{"cache_control" => %{"type" => "ephemeral"}} = Jason.decode!(req.body)
+        {:ok, %Finch.Response{status: 200, body: success_body(), headers: []}}
+      end)
+
+      assert {:ok, %Anthropic.Messages.Message{}} =
+               Messages.create(client,
+                 model: "claude-opus-4-8",
+                 max_tokens: 100,
+                 cache_control: Anthropic.CacheControl.ephemeral(),
+                 messages: [%{role: "user", content: "Hi"}]
+               )
+    end
   end
 
   describe "create/2 request headers" do

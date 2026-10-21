@@ -32,7 +32,7 @@ defmodule Anthropic.MixProject do
   # Run "mix help deps" to learn about dependencies.
   defp deps do
     [
-      {:finch, "~> 0.23"},
+      {:finch, "~> 0.24"},
       {:jason, "~> 1.4"},
       {:ex_image_info, "~> 0.2.4"},
       {:telemetry, "~> 1.2"},
